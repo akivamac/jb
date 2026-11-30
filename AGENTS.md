@@ -1,124 +1,91 @@
-# JoeBrain — Claude Instructions
+# JoeBrain Agent Instructions
 
-## REPO TOPOLOGY (IMPORTANT)
-- The NEW repo is **`akivamac/jb`** on GitHub. WORK HERE.
-- Tablet clone: **`/data/data/com.termux/files/home/github-projects/jb`** — always use this on the tablet.
-- Mac clone: **`~/github-projects/joe-brain`** — this is a CLONE of `akivamac/jb` (renamed dir, NOT the old Mj.ai repo). The Mac's remote is named `jb` → `akivamac/jb.git`. Training pushes on the Mac go through remote `jb`.
-- The OLD repo `akivamac/Mj.ai` and the tablet's old `~/github-projects/joe-brain` dir are DEAD — ignore them.
-- On the tablet, sync with GitHub by running `git pull --rebase origin main` (you are already cloned; do NOT `git clone` again).
+## Repository and machines
 
-## THE TWO MACHINES (who's who)
-- **Tablet** = a Termux Android device, user `akiva`. Clone at `/data/data/com.termux/files/home/github-projects/jb`, pushes via `origin`.
-- **Mac** = Apple silicon machine, user `dev`. Clone at `~/github-projects/joe-brain`, remote named `jb` → `akivamac/jb.git`.
-- So far they sync through GitHub, but direct transfer (scp/rsync) is possible and just not driven yet.
+- Work in the `akivamac/jb` repository. The old `akivamac/Mj.ai` repo and the
+  tablet's old `joe-brain` clone are retired.
+- Tablet clone: `/data/data/com.termux/files/home/github-projects/jb`; sync with
+  `git pull --rebase origin main`.
+- Mac clone: `~/github-projects/joe-brain`; its `jb` remote points to
+  `akivamac/jb`. Check the current remotes before any push or sync.
+- Keep changes in this working tree. Never clone over an existing clone.
 
-## Context Window Strategy
-- Currently using **sliding window trimming** — oldest turns dropped when context exceeds seq_len
-- **Future**: swap to **compaction** (summarize old turns) once Joe is fluent enough to generate coherent summaries
-- Do not change this without asking first
+## Working principles
 
-## Communication
-- Never say "we can't" or "that's not possible" without first exhausting alternatives. If something seems impossible, find a workaround or at minimum present the tradeoffs of possible approaches.
-- Never suggest retraining or destructive changes without asking first. Training takes time and progress is valuable.
-- Keep responses short and direct.
+- Make focused changes and preserve unrelated user edits, including untracked
+  candidate data. Check `git status --short` before and after changes.
+- Do not start training, suggest retraining, or make destructive changes
+  without the user's approval. Training may update checkpoints and push them;
+  inspect the relevant script and remote before launching it.
+- Conversation context currently uses sliding-window trimming. Do not switch to
+  summarization/compaction without asking first.
+- Refer to the ensemble as the **existing experts**; its membership can change.
+- Communicate briefly and directly. When a path forward is unclear, explain
+  viable options rather than stopping at an obstacle.
+- Always end replies with a brief, relevant follow-up question, even when the
+  main request has been answered.
 
-## Project Structure
-- `server.py` - Chat HTTP server on port 9090 (SSE streaming, router auto-select or manual expert)
-- `training_server.py` - Training Dashboard server on port 9091 (launch/stop/queue/dashboard)
-- `training_ui/index.html` - Training dashboard UI (cards, live logs, loss charts, test chat, test suite)
-- `index.html` - Chat UI with temperature, max tokens, top-k sliders
-- `training/train.py` - Legacy main-model training script (`--resume`, `--steps`, `--sample`, `--push`, `--log`)
-- `training/train_expert.py` - Train a specialist expert (`--name`, `--resume`, `--save`, `--push`, `--sample`)
-- `training/model.py` - JoeBrain transformer (pure numpy, KV cache, Adam optimizer) — **THE core engine**. Every expert, the chat server, and the dashboard run through it. Everything else in the repo is plumbing around this file.
-- `training/tokenizer.py` - BPE tokenizer (2000-token vocab), saves to `data/tokenizer.json`
-- `training/expert.py` - ExpertRegistry: load all experts, quality filter, confidence-blend logits
-- `training/router.py` + `training/train_router.py` - RouterNet classifier (message → expert probs)
-- `training/prepare_data.py` - Combines conversations + brain knowledge → `data/train.txt`
-- **Old main model scripts removed**: `make_conversations.py`, `chain.txt` — replaced by the expert ensemble pipeline
-- `data/experts.json` - Expert registry config (10 experts + quality filter thresholds)
-- `data/experts/{name}/` - Per-expert dirs: `{name}.npz`, `{name}_train.txt`, `{name}_test.txt`, `training.log`
-- `grow_model.py` / `grow_expert.py` - Expand embed_dim/layers without retraining (model vs expert)
-- `extend_seq_len.py` - Expand seq_len without retraining
-- `check_model.py` / `check_models.py` - Quick scripts to test model checkpoint(s)
-- `build_tokenizer.py` - Rebuild shared tokenizer from corpus
-- `fix_data.py` - Dedupe/format training data
-- `add_*.py` (add_math, add_coding, add_science, add_code_execution, etc.) - One-off corpus builders
-- `rewrite_history.py` - **HISTORY REWRITE ONLY**. Thins historical `.npz` blob versions from git history
-  (keeps every 50th version from the beginning + the 3 most recent; drops the rest, which can reclaim
-  20GB+ of `.git` bloat). Run it as: `python3 rewrite_history.py /path/to/clone`. It rewrites history on
-  the target repo and force-push is required afterward. **ALWAYS confirm with the user before running
-  this** — it's destructive, rewrites commit hashes, and breaks existing clones (tablet must re-clone or
-  fetch+reset afterwards). Test on a throwaway clone first; keep a backup (`git bundle` or `.git` copy)
-  before running.
+## Project map
 
-## Current State (Sep 2026)
-- **Active dev area is the expert ensemble + training dashboard.**
-- All old overnight/master/chain shell watcher scripts (`master.sh`, `master_train.py`, `overnight*.sh`,
-  `chain.sh`, `chain2.sh`, `chain3.sh`, `queue_manager.sh`, `safe_queue.sh`, `train_queue.sh`)
-  have been **deleted** — the dashboard (`training_server.py`) replaces them.
-- **Numpy**: `python3` (Python 3.9.6, numpy 2.0.2) has numpy 2.0.2. The Termux python
-  (`/data/data/com.termux/files/usr/bin/python3`) also has numpy installed since Sep 2026. Use
-  `python3` which resolves to the one with numpy.
-- Training is driven from the dashboard at `http://localhost:9091`.
+- `training/model.py` — NumPy transformer engine shared by the experts and
+  serving/training tools. Treat model changes as high impact.
+- `training/tokenizer.py`, `training/expert.py`, `training/router.py` —
+  tokenization, expert registry, and routing.
+- `training/train_expert.py` — specialist training entry point.
+- `server.py` and `index.html` — chat server and UI (port 9090).
+- `training_server.py` and `training_ui/` — training dashboard (port 9091).
+- `data/experts.json` — expert registry; `data/experts/<name>/` — expert
+  checkpoint, candidate/training/test data, logs, and briefs.
+- Expert checkpoints may have been grown beyond defaults. Inspect the actual
+  checkpoint/config before assuming dimensions or sequence length.
 
-## Model / Experts
-- **Expert architecture**: BPE vocab 2000, grown models use embed_dim=256, n_heads=4, n_layers=4, seq_len=1024 (~3.7M params). Default config is embed_dim=128, n_heads=4, n_layers=3, seq_len=128 (~869K params). Some grown larger.
-- **Experts (10)**: greeting, emotion, knowledge, coding, cot, python, horse, fish, reptiles, tree
-- **Chat server routing**: `server.py` loads all enabled experts from `data/experts.json`, plus a
-  RouterNet at `data/router/router.npz` (trained on 7 experts) for auto-selection. Manual expert
-  override via `?expert=` query / dropdown.
-- **ExpertRegistry ensemble** (`training/expert.py`): no router — all experts run; quality filter
-  suppresses junk; survivors blended weighted by confidence. Used by tests/tools, not by server.py.
-- **Quality filter** (data/experts.json): enabled, max_logit_threshold -1.0, entropy_ratio 0.70, min_top_prob 0.15
-- **LR schedule**: constant LR on `--resume`; cosine decay (min 1e-4) on fresh runs
-- Brain data historically sourced from `~/github-projects/Mj.ai/brain/*.json`
-- **Style preference (soft)**: Joe opening responses with "sure!" or "no problem!" is liked.
-  Do NOT enforce (never reject training data lacking it) and don't retrofit existing data.
+## Mandatory expert-data pipeline
 
-## Training Dashboard (port 9091)
-- Start: `python3 training_server.py` → open `http://localhost:9091`
-- Start/stop training per expert, queue with max_concurrent (default 2), live log streaming
-  via SSE, loss curve windows (All/1W/1D/Run), model metadata, test chat, and keyword-match test suite.
-- Spawns `training/train_expert.py` subprocesses with per-expert lock files
-  (`data/experts/{name}/training.lock`) and per-expert logs.
+**No exceptions:** AI- or human-created training candidates must pass through
+this process before entering an expert's training file:
 
-## Git
-- Repo: `akivamac/jb`, branch `main` (this repo was cloned from `jb`, formerly `new-monkey` on `Mj.ai`)
-- `data/tokenizer.json`, `data/experts.json` tracked in git
-- Expert `.npz` files tracked in git (per-expert)
-- Remote URL has PAT embedded for push auth
-- Mac pushes via remote named `jb`; tablet pushes via `origin` (= same PAT URL)
+1. Create candidates by hand or with an AI agent; scripts must not invent
+   training questions or answers.
+2. Put them in `data/experts/<name>/dirty-data.txt`.
+3. Use scripts only to deduplicate, clean formatting, validate, audit, or stage
+   existing candidates.
+4. Have an agent review the cleaned candidates. Do a second independent review
+   only when requested.
+5. Merge only approved blocks into
+   `data/experts/<name>/<name>_train.txt`.
 
-## RT3 Cand Review Pipeline (Sep 14, 2026)
+Never write unreviewed content directly to `*_train.txt`. Preserve the corpus
+format (`User: ...` / `Joe: ...`) and follow the review/merge requirements in
+`README.md`, including the reviewer's name, current dirty-data SHA-256, and
+per-block verdicts. If a second review is requested, use an independent
+`dirty-data.review_v2.txt` and the documented `--require-v2` flow.
 
-- Generated 31 cand files (2-3 chunks per expert, ~130 blocks each) across all 10 experts
-- Review prompts in `data/_gen/prompts_review_mt/` are templates — actual verdict files go in each expert's `data/_gen/{name}/` directory
-- **"finesh" workflow**: When cands are missing review verdicts (v1/v2), launch sub-agents to generate ACCEPT/REJECT verdicts based on the 5 review criteria (factual accuracy, multi-turn quality, directness, relevance, format), write verdict files as `{index}:ACCEPT` / `{index}:REJECT: reason` with final `VERDICT {count}/{total}` line
-- Run `python3 merge_mt.py` to merge accepted blocks into each expert's train.txt (dedup on first question)
-- Verdict files and `_v2` copies should match (both needed by merge_mt.py which does `v1 & v2` intersection)
-- Verified: tree (130/130 ACCEPT), reptiles_mt_07 (130/130 ACCEPT), greeting_mt_11 (125/130 ACCEPT, 5 rejected for filler)
+Training briefs are instructions, not training data. Put each in
+`data/experts/<name>/training_briefs/` and follow
+`data/experts/BRIEF_WRITING_STANDARDS.md`. Briefs do not bypass the candidate
+pipeline.
 
-## Critical Bug Fixes (Sep 17, 2026)
+## Training and validation
 
-- `server.py` / `training_server.py`: Replaced `[IP_ADDRESS]` placeholder with `''` (all interfaces)
-- `training_server.py`: Replaced `/proc/{pid}/cmdline` with `ps -p {pid} -o args=` for macOS compatibility
-- `while.py`: Replaced `proc.wait()` blocking with polling loop so deadline check is reached
-- `thern.py`: Added `fcntl.flock()` to prevent duplicate instances; acquires/releases lock per cycle
-- `merge_mt.py` / `merge_gen.py`: Fixed path from `data/_gen/{name}/` to `data/_gen/prompts_mt/` + `data/_gen/prompts_review_mt/`
-- `grow_model.py`: Removed dangerous `.tolist()` calls that could silently change float32 -> float64 in Adam state
-- `generate_fish_07.py`: Removed trailing `PYEOF` bash heredoc terminator from Python file
+- Training is normally managed from `python3 training_server.py` at
+  `http://localhost:9091`; inspect the dashboard and script behavior before
+  starting or stopping jobs.
+- Use the smallest relevant test or check for code changes. For expert behavior,
+  use the dashboard test chat/suite or the appropriate model-check script.
+- Do not recreate the deleted overnight/master/chain watcher scripts; the
+  dashboard is the supported training interface.
 
-## Training Automation (Sep 15, 2026)
+## Git and data safety
 
-
-- `train_expert.py` always `git_push` at end of training, regardless of `--push` flag
-- `--push` default changed from 0 to 1000 (periodic push every 1000 steps)
-- Training speed: ~0.04-0.06 steps/s at seq_len=128, much slower at seq_len=1024
-- Current bottleneck is training speed, not data quality
-
-## Housekeeping
-
-- **When a task is done, clean up leftover scratch files before committing**: run `git status --short` and remove untracked (`??`) one-off script sprawl — `gen_*.py` / `generate_*.py` / `create_*.py` corpus builders, `sample_raw*.txt` scrapes, `.save` backups, and any file names with a literal `<` suffix (heredoc-write mistakes like `foo.py<` / `unmerged_data.txt<`).
-- **Keep** (active): `data/experts/*/unmerged_data.txt` (reviewed-but-maybe-unmerged data), `data/experts/*/raw_*.txt` (source scrapes), `data/_eval/` (server runtime), `training/panel_*.py`, `training_ui/tools.html`.
-- Bulk-delete via: `git status --short | grep '^??'` → prune keeping the list above, then `git add -A && git commit && git push`.
-- **git bloat**: historical `.npz` blobs in `.git` packfiles grew the old repo to ~84GB. **Sep 25 2026: repo was restarted fresh** — the working tree snapshot (all 10 experts, router, dashboard, scripts; ~825MB) was committed as a clean 2-commit repo and the old 84GB `.git` was deleted locally (disk freed ~84GB). The old bloated history still lives on GitHub at `akivamac/jb` until that repo is recreated; do NOT run `rewrite_history.py` on the fresh repo (nothing to thin). If the GitHub repo is recreated/re-pushed (e.g. to give the tablet a clean pull), push the fresh `main` there — the tablet may need to re-clone or `git fetch origin && git reset --hard origin/main`.
+- Check `git status --short` and inspect diffs; do not revert unrelated changes
+  or bulk-delete untracked files. Keep active `dirty-data.txt`, training briefs,
+  `data/_eval/`, `training/panel_*.py`, and `training_ui/tools.html`.
+- Commit model/config assets only when requested or required by the task.
+- `rewrite_history.py` rewrites Git history and requires a force-push. Never run
+  it without explicit user approval; it is not needed for the fresh local repo.
+- Never expose credentials from Git remotes or commit secrets.
+- Never open, read, display, copy, or otherwise inspect `.env.local`; it may
+  contain API keys. The generator can load it at runtime, but agents must not
+  inspect its contents or include them in output.
+- Never open, read, display, copy, or otherwise inspect `data/api_key`; it may
+  contain credentials.

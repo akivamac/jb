@@ -1,38 +1,97 @@
 /* Mobile-first presentation for JoeBrain Training Dashboard */
+.mobile-menu-btn { display: none; }
+
 @media (max-width: 760px) {
   html { -webkit-text-size-adjust: 100%; }
   body { overflow-x: hidden; }
+  body.mobile-nav-open { overflow: hidden; }
 
   button, input, select { font: inherit; }
   button, select { min-height: 44px; }
   input { min-height: 44px; }
 
   .header {
-    padding: 10px 12px;
+    padding: calc(10px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) 10px calc(12px + env(safe-area-inset-left));
     gap: 8px;
     flex-wrap: wrap;
   }
+  .mobile-nav-open .header { z-index: 115; }
+  .mobile-menu-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 44px;
+    width: 44px;
+    height: 44px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: 20px;
+    cursor: pointer;
+  }
   .header h1 {
     min-width: 0;
+    flex: 1;
     font-size: 16px;
   }
   .header h1 svg { width: 18px; height: 18px; flex: 0 0 auto; }
   .header-right {
-    gap: 6px;
-    flex-wrap: wrap;
+    position: fixed;
+    z-index: 120;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: min(84vw, 320px);
+    padding: calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 10px;
+    overflow-y: auto;
+    background: var(--surface);
+    box-shadow: 4px 0 20px rgba(0,0,0,.18);
+    transform: translateX(-105%);
+    visibility: hidden;
+    transition: transform .2s ease, visibility 0s linear .2s;
   }
-  .header-right a { margin-right: 0 !important; }
+  .mobile-nav-open .header-right {
+    transform: translateX(0);
+    visibility: visible;
+    transition: transform .2s ease;
+  }
+  .header-right a {
+    margin: 0 !important;
+    padding: 10px 8px;
+  }
   .header-right .btn,
   .header-right .icon-btn {
     min-height: 44px;
-    width: auto;
   }
-  .header-right .btn { padding: 8px 10px; font-size: 12px; }
+  .header-right .btn { width: 100%; padding: 8px 10px; font-size: 13px; }
+  .header-right .icon-btn { width: 44px; align-self: flex-start; }
   .port-badge { display: none; }
+  .mobile-nav-overlay {
+    position: fixed;
+    z-index: 110;
+    inset: 0;
+    background: rgba(0,0,0,.42);
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition: opacity .2s ease, visibility 0s linear .2s;
+  }
+  .mobile-nav-open .mobile-nav-overlay {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition: opacity .2s ease;
+  }
 
   .summary {
     top: var(--h-hdr, 64px);
-    padding: 9px 12px;
+    padding: 9px calc(12px + env(safe-area-inset-right)) 9px calc(12px + env(safe-area-inset-left));
     gap: 7px 12px;
     font-size: 12px;
   }
@@ -45,7 +104,9 @@
   }
   .concurrent-input { min-height: 44px; min-width: 58px; }
 
-  .main { padding: 14px 12px 32px; }
+  .main {
+    padding: 14px calc(12px + env(safe-area-inset-right)) calc(32px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+  }
   .main .section-label {
     position: static;
     margin-bottom: 8px;
@@ -200,13 +261,8 @@
 }
 
 @media (max-width: 420px) {
-  .header { align-items: flex-start; }
-  .header h1 { width: 100%; }
-  .header-right {
-    width: 100%;
-    justify-content: flex-start;
-  }
-  .header-right .btn { flex: 1 1 0; }
+  .header { align-items: center; }
+  .header h1 { width: auto; }
   .cards { grid-template-columns: 1fr; }
   .summary { gap: 6px 10px; }
   .search-row { grid-template-columns: 1fr; }

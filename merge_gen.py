@@ -1,6 +1,6 @@
-"""merge_gen.py — consume author chunks + dual-review verdicts.
+"""merge_gen.py — stage author chunks accepted by both reviewers.
 Keeps pairs ACCEPTED by BOTH reviewers, dedups q against train + within new set,
-appends to {name}_train.txt. Logs to data/_gen/{name}/merge.log.
+appends to data/experts/{name}/dirty-data.txt. Logs to data/_gen/{name}/merge.log.
 Usage: python3 merge_gen.py [expert ...]  (default: all)
 """
 import os, re, sys
@@ -57,6 +57,7 @@ for name in names:
     if not os.path.isdir(edir):
         continue
     train_path = os.path.join(BASE, name, f'{name}_train.txt')
+    dirty_path = os.path.join(BASE, name, 'dirty-data.txt')
     train_pairs = load_pairs(train_path)
     train_norm = [norm(q) for q, _ in train_pairs]
     review_dir = os.path.join(GEN, 'prompts_review_mt')
@@ -92,15 +93,15 @@ for name in names:
         seen.add(nq)
         kept.append((q, a, chunk))
 
-    # append merge
+    # Stage candidate blocks; only merge_dirty_data.py may write train files.
     added = 0
-    with open(train_path, 'a') as tf:
+    with open(dirty_path, 'a') as tf:
         for q, a, chunk in kept:
             tf.write(f"User: {q}\nJoe: {a}\n\n")
             added += 1
 
     with open(os.path.join(edir, 'merge.log'), 'a') as lf:
         lf.write(f"[{name}] dual-accepted={len(accepted)} dropped(train)={removed_train} "
-                 f"dropped(intra)={removed_self} MERGED={added}\n")
-    print(f"{name}: accepted={len(accepted)} -> merged={added} "
+                 f"dropped(intra)={removed_self} STAGED={added}\n")
+    print(f"{name}: accepted={len(accepted)} -> staged={added} "
           f"(dup vs {removed_train}+{removed_self})")

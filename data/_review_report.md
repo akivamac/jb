@@ -1,6 +1,6 @@
 # Expert training data audit — 2026-10-06
 
-**Scope**: all 10 experts, `data/experts/{name}/{name}_train.txt` + `unmerged_data.txt`.
+**Scope**: all 10 experts, `data/experts/{name}/{name}_train.txt` + `dirty-data.txt`.
 **Method**: full structural/content scan → manual verification of every drop category → single repair pass → re-scan + block-by-block reconciliation against `git HEAD`.
 **Not touched**: any `.npz`, `data/experts.json`, `data/tokenizer.json`, `AGENTS.md`. No training, no push.
 **Reconciliation**: every original block is accounted for — 33612 kept, 77 filler, 141 off-topic, 0 unaccounted.
@@ -53,14 +53,14 @@ Contamination runs found by cross-expert first-question matching + keyword scori
 
 | where | blocks | content | action |
 |---|---:|---|---|
-| emotion 2441–2469 | 29 | coding/python Q&A (`User: User:` prefixed) | dropped; 9 not present in `coding_train` → **quarantined to `coding/unmerged_data.txt`** |
-| emotion 2507–2550 | 44 | horse Q&A (hooves, breeds, stables…) | dropped; 34 absent from `horse_train` → **quarantined to `horse/unmerged_data.txt`** |
+| emotion 2441–2469 | 29 | coding/python Q&A (`User: User:` prefixed) | dropped; 9 not present in `coding_train` → **quarantined to `coding/dirty-data.txt`** |
+| emotion 2507–2550 | 44 | horse Q&A (hooves, breeds, stables…) | dropped; 34 absent from `horse_train` → **quarantined to `horse/dirty-data.txt`** |
 | emotion 2551–2583 | 33 | fish Q&A | dropped (all 33 already in `fish_train`) |
-| horse 2333–2367 | 35 | fish Q&A | dropped; 33 already in `fish_train`, 2 (`roe`, `caviar`) → **quarantined to `fish/unmerged_data.txt`** |
+| horse 2333–2367 | 35 | fish Q&A | dropped; 33 already in `fish_train`, 2 (`roe`, `caviar`) → **quarantined to `fish/dirty-data.txt`** |
 
-Quarantined blocks were checked against the target's train *and* its existing unmerged pairs first, so no duplicates were introduced. Each target file got a `# Note: quarantined from …` header line (comment lines are skipped by `merge_unmerged.py`).
+Quarantined blocks were checked against the target's train *and* its existing dirty-data pairs first, so no duplicates were introduced. Each target file got a `# Note: quarantined from …` header line (comment lines are skipped during screening).
 
-## unmerged_data.txt fixes
+## dirty-data.txt fixes
 
 | file | before → after | change |
 |---|---:|---|
@@ -72,14 +72,14 @@ Quarantined blocks were checked against the target's train *and* its existing un
 | greeting, knowledge | — | `#` header separated from first pair (it was glued into the first block) |
 | tree, reptiles, python | — | unchanged (already valid) |
 
-All 10 unmerged files now parse clean: no id suffixes, strict `User:`/`Joe:` alternation, trailing newline present.
+All 10 dirty-data files now parse clean: no id suffixes, strict `User:`/`Joe:` alternation, trailing newline present.
 
 ## Left alone (deliberate)
 
-- **`knowledge` fish section (~36 blocks)** + `knowledge/unmerged_data.txt`'s 2 fish pairs — `knowledge` is the generalist expert; its fish pairs are already in `knowledge_train`, so a merge is a no-op.
+- **`knowledge` fish section (~36 blocks)** + `knowledge/dirty-data.txt`'s 2 fish pairs — `knowledge` is the generalist expert; its fish pairs are already in `knowledge_train`, so a merge is a no-op.
 - **`tree` botany + data-structure sections coexist** (36 data-structure blocks) — consistent across the file by design.
 - **Near-duplicate first questions with different answers** (e.g. knowledge has two "Ring of Fire" entries) — both answers are valid, kept.
-- **Fuzzy near-dup candidates** (`tree/unmerged`: "What is a binary search tree?" vs "What is a binary tree?") — the 0.82 similarity threshold false-positives on short "What is a X?" questions; nothing was auto-dropped on fuzzy grounds.
+- **Fuzzy near-dup candidates** (`tree/dirty-data.txt`: "What is a binary search tree?" vs "What is a binary tree?") — the 0.82 similarity threshold false-positives on short "What is a X?" questions; nothing was auto-dropped on fuzzy grounds.
 - **Cross-expert first-question overlaps left alone**: coding↔python 34, tree↔knowledge 5, tree↔coding 3 (B-tree), greeting↔emotion 3 — genuinely shared questions with expert-appropriate answers.
 - **Contextless first questions** (knowledge: "What happened to it?", "Why is it important?"; ~5 in emotion) — ambiguous without the preceding turn; flagged for human review, not deleted.
 - **`python_train` `\u00e9`** — legitimate (`json.dumps` escape explanation), not mojibake.
@@ -91,7 +91,7 @@ All 10 unmerged files now parse clean: no id suffixes, strict `User:`/`Joe:` alt
 
 ## Follow-ups
 
-1. **Pick up the quarantined blocks**: `python3 merge_unmerged.py coding horse fish` — will add the 45 blocks (9/34/2). `emotion` and `cot` unmerged are now empty; the other seven are unchanged no-ops (already merged).
+1. **Historical follow-up, superseded**: the quarantined blocks were staged in `dirty-data.txt`; do not run the old merge command. Current merges require a fresh, hash-matched agent review via `merge_dirty_data.py`.
 2. **Create held-out test splits** — `training/train_expert.py` trains on 100% of each train file with no validation split, and no `{name}_test.txt` exists. Carving ~5% per expert would give real loss/accuracy signal.
 3. **Fix the ingest, not the symptom** — 4200 id suffixes + 2100 doubled pairs + 1688 post-repair duplicates all point at generators writing duplicates with ` (N)` counters instead of deduping first. Worth fixing in whatever produces the next ingest rather than re-scrubbing.
 4. **Re-run this audit after the next data ingest** (this pass only fixes what was committed at 5a5bce5).

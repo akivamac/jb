@@ -1,12 +1,12 @@
-"""merge_v2.py: merge by verdicts
-Verdicts: write per-chunk or per-block? Better per chunk file containing lines like
+"""merge_v2.py: stage dual-reviewed candidates
+Verdicts: per chunk file containing lines like
 0:ACCEPT
 1:REJECT: reason
 ...
 VERDICT 23/30
 
 Convention: for each generated chunk file {name}_{i}.txt, verdicts in
-data/_gen/verdicts/{name}_{i}_v1.txt and _v2.txt (dual-review). Merge requires BOTH ACCEPT.
+data/_gen/verdicts/{name}_{i}_v1.txt and _v2.txt (dual-review). Staging requires BOTH ACCEPT.
 
 Also dedup against train: first question norm must not exist in train_qs; intra-dedup by sim>0.82.
 """
@@ -93,11 +93,12 @@ def merge_for(name):
         if any(sim(nq,norm(first_q(kb)))>0.82 for kb in kept): dself+=1; continue
         if nq in seen: dself+=1; continue
         seen.add(nq); kept.append(b)
-    # append
-    with open(train_path,'a') as tf:
+    # Stage reviewed candidates; only merge_dirty_data.py writes train files.
+    dirty_path = os.path.join(BASE_EX, name, 'dirty-data.txt')
+    with open(dirty_path, 'a') as tf:
         for b in kept:
             tf.write('\n'.join(b)+'\n\n')
-    print(f"{name}: accepted_blocks={len(accepted)} merged={len(kept)} drop_train={dtrain} drop_self={dself} missing={len(missing)}")
+    print(f"{name}: accepted_blocks={len(accepted)} staged={len(kept)} drop_train={dtrain} drop_self={dself} missing={len(missing)}")
     return len(kept), missing
 
 if __name__=='__main__':

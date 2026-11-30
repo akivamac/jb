@@ -4,6 +4,7 @@
 import argparse
 import curses
 import json
+import math
 import os
 import sys
 import textwrap
@@ -13,6 +14,11 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 DEFAULT_URL = os.environ.get("TRAINING_URL", "http://localhost:9091")
+PRESETS = {
+    "fast": {"steps": 500, "batch": 4, "log": 10, "sample": 200},
+    "balanced": {"steps": 2000, "batch": 8, "log": 25, "sample": 500},
+    "thorough": {"steps": 4000, "batch": 4, "log": 25, "sample": 500},
+}
 
 
 class ApiError(Exception):
@@ -84,18 +90,22 @@ class TrainingUI:
         self.button_hits = []
         self.history = []
         self.history_name = None
+        self.train_params = {
+            "steps": 1000, "lr": 3e-4, "batch": 8, "seq_len": 128,
+            "resume": True, "save": 0, "log": 100, "sample": 0,
+        }
         self.running = True
         try:
             curses.curs_set(0)
             curses.mousemask(curses.ALL_MOUSE_EVENTS | curses.REPORT_MOUSE_POSITION)
             curses.start_color()
             curses.use_default_colors()
-            curses.init_pair(1, curses.COLOR_BLACK, curses.COLOR_WHITE)
+            curses.init_pair(1, -1, -1)
             curses.init_pair(2, curses.COLOR_WHITE, curses.COLOR_BLUE)
-            curses.init_pair(3, curses.COLOR_GREEN, curses.COLOR_WHITE)
-            curses.init_pair(4, curses.COLOR_YELLOW, curses.COLOR_WHITE)
-            curses.init_pair(5, curses.COLOR_RED, curses.COLOR_WHITE)
-            curses.init_pair(6, curses.COLOR_CYAN, curses.COLOR_WHITE)
+            curses.init_pair(3, curses.COLOR_GREEN, -1)
+            curses.init_pair(4, curses.COLOR_YELLOW, -1)
+            curses.init_pair(5, curses.COLOR_RED, -1)
+            curses.init_pair(6, curses.COLOR_CYAN, -1)
             screen.bkgd(" ", curses.color_pair(1))
         except curses.error:
             pass
@@ -113,18 +123,19 @@ class TrainingUI:
 
     def dimensions(self):
         height, width = self.screen.getmaxyx()
-        if height < 18:
-            height = max(12, height)
         cols = 4 if width >= 132 else 3 if width >= 98 else 2 if width >= 64 else 1
         usable_width = max(1, width - 2)
         card_width = max(20, (usable_width - self.GAP * (cols - 1)) // cols)
         if card_width > usable_width:
             cols, card_width = 1, usable_width
-        grid_top = 4
-        footer_top = max(grid_top + 1, height - 5)
-        rows = max(1, (footer_top - grid_top) // self.CARD_HEIGHT)
+        card_height = self.CARD_HEIGHT if height >= 18 else 5
+        grid_top = 4 if height >= 14 else 3
+        toolbar_rows = 2 if width < 88 and height >= 16 else 1
+        footer_top = max(grid_top + card_height, height - 4 - toolbar_rows + 1)
+        rows = max(1, (footer_top - grid_top) // card_height)
         page_size = cols * rows
-        return height, width, cols, card_width, rows, page_size, grid_top, footer_top
+        return (height, width, cols, card_width, rows, page_size, grid_top,
+                footer_top, card_height, toolbar_rows)
 
     def safe_add(self, y, x, text, attr=None):
         height, width = self.screen.getmaxyx()
@@ -207,7 +218,17 @@ class TrainingUI:
 
     def draw(self):
         self.screen.erase()
-        height, width, cols, card_w, rows, page_size, grid_top, footer_top = self.dimensions()
+        (height, width, cols, card_w, rows, page_size, grid_top, footer_top,
+         card_height, toolbar_rows) = self.dimensions()
+        self.button_hits = []
+        if height < 12:
+            self.safe_add(0, 0, "JOEBRAIN / TRAINING DASHBOARD",
+                          curses.color_pair(2) | curses.A_BOLD)
+            self.safe_add(2, 1, "Terminal is too short to show the dashboard.")
+            self.safe_add(height - 2, 1, "Resize to at least 12 rows; Q quits.",
+                          curses.A_DIM)
+            self.screen.refresh()
+            return
         experts = self.data.get("experts", [])
         self.selected = min(self.selected, max(0, len(experts) - 1))
         pages = max(1, (len(experts) + page_size - 1) // page_size)
@@ -233,15 +254,15 @@ class TrainingUI:
 
         for i, expert in enumerate(experts[self.offset:self.offset + page_size]):
             row, col = divmod(i, cols)
-            y = grid_top + row * self.CARD_HEIGHT
+            y = grid_top + row * card_height
             x = 1 + col * (card_w + self.GAP)
-            if y + self.CARD_HEIGHT > footer_top or x + card_w > width:
+            if y + card_height > footer_top or x + card_w > width:
                 break
             idx = self.offset + i
             selected = idx == self.selected
             name = expert.get("name", "?")
             actual_card_width = min(card_w, width - x - 1)
-            self.draw_box(y, x, self.CARD_HEIGHT, actual_card_width, name, selected)
+            self.draw_box(y, x, card_height, actual_card_width, name, selected)
             inner = actual_card_width - 4
             status = self.status(expert)
             attr = None
@@ -260,11 +281,17 @@ class TrainingUI:
             eta = expert.get("eta") or {}
             extra = f"ETA {eta['hours']}h" if eta.get("hours") is not None else f"Goal {expert.get('loss_goal', '—')}"
             self.safe_add(y + 1, x + 2, self.fit(f"Status {status}", inner), attr)
-            self.safe_add(y + 2, x + 2, self.fit(f"Steps {step_text}", inner))
-            self.safe_add(y + 3, x + 2, self.fit(f"Loss {loss_text}", inner))
-            self.safe_add(y + 4, x + 2, self.fit(f"Speed {speed_text}", inner))
-            self.safe_add(y + 5, x + 2, self.fit(extra, inner))
-            if selected:
+            if card_height < self.CARD_HEIGHT:
+                self.safe_add(y + 2, x + 2,
+                              self.fit(f"Step {step_text}  Loss {loss_text}", inner))
+                self.safe_add(y + 3, x + 2,
+                              self.fit(f"{speed_text}  {extra}", inner))
+            else:
+                self.safe_add(y + 2, x + 2, self.fit(f"Steps {step_text}", inner))
+                self.safe_add(y + 3, x + 2, self.fit(f"Loss {loss_text}", inner))
+                self.safe_add(y + 4, x + 2, self.fit(f"Speed {speed_text}", inner))
+                self.safe_add(y + 5, x + 2, self.fit(extra, inner))
+            if selected and card_height >= self.CARD_HEIGHT:
                 losses = [point.get("loss") for point in self.history if isinstance(point.get("loss"), (int, float))]
                 graph = self.sparkline(losses, inner - 5)
                 self.safe_add(y + 6, x + 2, self.fit("Loss " + graph, inner), curses.A_BOLD)
@@ -274,19 +301,26 @@ class TrainingUI:
         if pages > 1:
             self.safe_add(footer_top - 1, 1, f"Page {current_page + 1}/{pages}")
 
-        self.button_hits = []
         chosen = experts[self.selected] if experts else {}
         start_label = "Stop" if chosen.get("running") else "Remove" if chosen.get("queued") else "Start"
         pause_label = "Resume" if chosen.get("paused") else "Pause"
-        x = 1
-        y = height - 4
         actions = ((start_label, "start_stop"), (pause_label, "pause"), ("Logs", "logs"),
-                   ("Chat", "chat"), ("Suite", "suite"), ("Queue", "queue_all"))
-        for number, (label, action) in enumerate(actions, 1):
-            x = self.draw_button(y, x, label, action, number)
-            if x >= width:
-                break
-        self.safe_add(height - 3, 1, "1 Start/Stop  2 Pause  3 Logs  4 Chat  5 Suite  6 Queue")
+                   ("Chat", "chat"), ("Suite", "suite"), ("Queue", "queue_all"),
+                   ("More", "more"))
+        if toolbar_rows == 2:
+            action_rows = ((actions[:4], 1), (actions[4:], 5))
+            toolbar_top = height - 5
+        else:
+            action_rows = ((actions, 1),)
+            toolbar_top = height - 4
+        for row_index, (action_row, first_number) in enumerate(action_rows):
+            x = 1
+            y = toolbar_top + row_index
+            for number, (label, action) in enumerate(action_row, first_number):
+                x = self.draw_button(y, x, label, action, number)
+                if x >= width:
+                    break
+        self.safe_add(height - 3, 1, "1 Start  2 Pause  3 Logs  4 Chat  5 Suite  6 Queue  7 More")
         self.safe_add(height - 2, 1, "Arrows select/page  Enter  R refresh  Mouse  Q quit", curses.A_DIM)
         if self.message:
             attr = curses.color_pair(5) if "error" in self.message.lower() else curses.A_NORMAL
@@ -312,6 +346,55 @@ class TrainingUI:
                 curses.curs_set(0)
             except curses.error:
                 pass
+
+    def configure_training(self):
+        params = dict(self.train_params)
+        choice = self.prompt(
+            "Steps or preset F(ast)/B(alanced)/T(horough)",
+            str(params["steps"]),
+        ).strip().lower()
+        if choice in ("f", "fast"):
+            params.update(PRESETS["fast"])
+        elif choice in ("b", "balanced"):
+            params.update(PRESETS["balanced"])
+        elif choice in ("t", "thorough"):
+            params.update(PRESETS["thorough"])
+        else:
+            try:
+                params["steps"] = int(choice)
+            except ValueError as exc:
+                raise ApiError("Steps must be a positive whole number or preset") from exc
+            if params["steps"] < 1:
+                raise ApiError("Steps must be a positive whole number")
+
+        edit = self.prompt("Edit advanced settings? (y/N)", "n").lower()
+        if edit in ("y", "yes"):
+            fields = (
+                ("lr", "Learning rate"),
+                ("batch", "Batch size"),
+                ("seq_len", "Sequence length"),
+                ("save", "Save interval (0=off)"),
+                ("log", "Log interval"),
+                ("sample", "Sample interval (0=off)"),
+            )
+            for key, label in fields:
+                value = self.prompt(label, str(params[key]))
+                try:
+                    params[key] = float(value) if key == "lr" else int(value)
+                except ValueError as exc:
+                    raise ApiError(f"{label} must be a number") from exc
+            resume = self.prompt("Resume existing checkpoint? (Y/n)", "y").lower()
+            if resume not in ("y", "yes", "n", "no"):
+                raise ApiError("Resume must be yes or no")
+            params["resume"] = resume not in ("n", "no")
+
+        if (params["steps"] < 1 or not math.isfinite(params["lr"]) or params["lr"] <= 0 or
+                params["batch"] < 1 or
+                params["seq_len"] < 1 or params["save"] < 0 or params["log"] < 1 or
+                params["sample"] < 0):
+            raise ApiError("Training settings are outside allowed ranges")
+        self.train_params = params
+        return params
 
     def show_text(self, title, content):
         height, width = self.screen.getmaxyx()
@@ -353,10 +436,8 @@ class TrainingUI:
                     self.api.post("/api/dequeue", {"name": name})
                     self.message = f"Removed {name} from queue"
                 else:
-                    steps = self.prompt("Training steps", "1000")
-                    if not steps.isdigit():
-                        raise ApiError("Steps must be a positive whole number")
-                    self.api.post("/api/train", {"name": name, "steps": int(steps), "resume": True})
+                    params = self.configure_training()
+                    self.api.post("/api/train", {"name": name, **params})
                     self.message = f"Started or queued {name}"
             elif action == "pause":
                 paused = not bool(expert.get("paused"))
@@ -383,6 +464,30 @@ class TrainingUI:
                     if event.get("done"):
                         lines.append(f"\nResult: {event.get('correct', 0)}/{event.get('total', 0)} ({event.get('accuracy', 0)}%)")
                 self.show_text(f"{expert['name']} test suite", "\n\n".join(lines) or "No test results returned.")
+            elif action == "more":
+                option = self.prompt("More: M move selected queued expert, C concurrency", "m").lower()
+                if option in ("m", "move"):
+                    if not expert or not expert.get("queued"):
+                        raise ApiError("Select an expert that is currently queued")
+                    direction = self.prompt("Move queue item (U)p or (D)own", "u").lower()
+                    if direction not in ("u", "up", "d", "down"):
+                        raise ApiError("Choose U/up or D/down")
+                    delta = -1 if direction in ("u", "up") else 1
+                    self.api.post("/api/queue-move", {"name": expert["name"], "delta": delta})
+                    self.message = f"Moved {expert['name']} {'up' if delta < 0 else 'down'} in queue"
+                elif option in ("c", "concurrency"):
+                    current = self.data.get("max_concurrent", 2)
+                    value = self.prompt("Maximum concurrent training jobs (1-6)", str(current))
+                    try:
+                        maximum = int(value)
+                    except ValueError as exc:
+                        raise ApiError("Concurrency must be a whole number from 1 to 6") from exc
+                    if not 1 <= maximum <= 6:
+                        raise ApiError("Concurrency must be from 1 to 6")
+                    self.data.update(self.api.post("/api/queue", {"max_concurrent": maximum}))
+                    self.message = f"Maximum concurrency set to {maximum}"
+                else:
+                    raise ApiError("Choose M to move a queued expert or C to set concurrency")
         except (ApiError, ValueError) as exc:
             self.message = f"Error: {exc}"
         self.refresh_data()
@@ -402,9 +507,9 @@ class TrainingUI:
             if y == by and left <= x < right:
                 self.run_action(action)
                 return
-        height, width, cols, card_w, rows, page_size, top, _ = self.dimensions()
-        if top <= y < top + rows * self.CARD_HEIGHT:
-            row = (y - top) // self.CARD_HEIGHT
+        height, width, cols, card_w, rows, page_size, top, _, card_height, _ = self.dimensions()
+        if top <= y < top + rows * card_height:
+            row = (y - top) // card_height
             col = 0
             if cols > 1:
                 col = min(cols - 1, max(0, (x - 1) // (card_w + self.GAP)))
@@ -420,7 +525,7 @@ class TrainingUI:
             self.draw()
             key = self.screen.getch()
             experts = self.data.get("experts", [])
-            _h, _w, cols, _cw, _rows, page_size, _top, _footer = self.dimensions()
+            _h, _w, cols, _cw, _rows, page_size, _top, _footer, _card_height, _toolbar_rows = self.dimensions()
             if key == -1:
                 if time.monotonic() - self.last_refresh >= self.REFRESH_SECONDS:
                     self.refresh_data()
@@ -455,6 +560,8 @@ class TrainingUI:
                 self.run_action("suite")
             elif key in (ord("6"), ord("a"), ord("A")):
                 self.run_action("queue_all")
+            elif key in (ord("7"), ord("m"), ord("M")):
+                self.run_action("more")
             elif key in (ord("r"), ord("R"), curses.KEY_RESIZE):
                 self.refresh_data()
             elif key == curses.KEY_MOUSE:

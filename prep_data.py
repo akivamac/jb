@@ -1,9 +1,9 @@
-"""prep_data.py — prepare raw Brave Search data for review.
+"""prep_data.py — deduplicate and format candidate data before review.
 Reads a raw file, dedupes internally, checks format, dedupes against train.txt.
-Output: data/experts/{name}/unmerged_data.txt (ready for review only).
+Output: data/experts/{name}/dirty-data.txt (ready for review only).
 Usage: python3 prep_data.py --name emotion --input raw_emotion.txt
 """
-import os, re, sys, argparse
+import hashlib, os, re, sys, argparse
 from difflib import SequenceMatcher
 
 REPO = os.path.dirname(os.path.abspath(__file__))
@@ -17,38 +17,48 @@ def norm(s):
 def parse_pairs(path):
     """Parse a file into (question, answer) pairs. Supports multi-line answers.
     Skips lines that don't follow User:/Joe: format."""
-    pairs = []
-    skipped_format = 0
     with open(path) as f:
         lines = f.read().splitlines()
-    i, n = 0, len(lines)
-    while i < n:
+    pairs, skipped_format = [], 0
+    i = 0
+    while i < len(lines):
         line = lines[i].strip()
-        if line.startswith('User: '):
-            q = line[6:]
-            j = i + 1
-            while j < n and not lines[j].strip().startswith('User: '):
-                j += 1
-            answer_lines = []
-            k = i + 1
-            while k < j and k < n:
-                l = lines[k].strip()
-                if l.startswith('Joe: '):
-                    answer_lines.append(l[5:])
-                elif l:
-                    answer_lines.append(l)
-                k += 1
-            a = '\n'.join(answer_lines)
-            if q.strip() and a.strip():
-                pairs.append((q.strip(), a.strip()))
-            else:
-                skipped_format += 1
-            i = j
-        elif line.startswith('#') or line == '':
+        if not line or line.startswith('#'):
             i += 1
-        else:
+            continue
+        if not line.startswith('User: '):
             skipped_format += 1
             i += 1
+            continue
+
+        question = line[6:].strip()
+        i += 1
+        while i < len(lines) and (not lines[i].strip() or lines[i].strip().startswith('#')):
+            i += 1
+        if i >= len(lines) or not lines[i].strip().startswith('Joe: '):
+            skipped_format += 1
+            continue
+
+        answer_lines = [lines[i].strip()[5:]]
+        i += 1
+        malformed = False
+        while i < len(lines):
+            continuation = lines[i].strip()
+            if not continuation or continuation.startswith('#') or continuation.startswith('User: '):
+                break
+            if continuation.startswith('Joe: '):
+                malformed = True
+            else:
+                answer_lines.append(continuation)
+            i += 1
+        answer = '\n'.join(answer_lines).strip()
+        if question and answer and not malformed:
+            pairs.append((question, answer))
+        else:
+            skipped_format += 1
+        if malformed:
+            while i < len(lines) and not lines[i].strip().startswith('User: '):
+                i += 1
     return pairs, skipped_format
 
 STOPWORDS = {'what', 'is', 'a', 'an', 'the', 'do', 'does', 'can', 'how', 'why', 'when',
@@ -94,7 +104,7 @@ def load_train_pairs(train_path):
 
 def prep(name, input_path):
     train_path = os.path.join(BASE, name, f'{name}_train.txt')
-    unmerged_path = os.path.join(BASE, name, 'unmerged_data.txt')
+    dirty_path = os.path.join(BASE, name, 'dirty-data.txt')
 
     if not os.path.exists(train_path):
         print(f'ERROR: {train_path} not found')
@@ -131,9 +141,10 @@ def prep(name, input_path):
         seen.add(nq)
         kept.append((q, a))
 
-    # Write unmerged_data.txt
-    with open(unmerged_path, 'w') as f:
-        f.write(f'# unmerged training data for the {name} expert\n')
+    # Write dirty-data.txt. It must pass review before anything is merged
+    # into the expert's *_train.txt file.
+    with open(dirty_path, 'w') as f:
+        f.write(f'# dirty training data for the {name} expert\n')
         f.write(f'# Generated from {os.path.basename(input_path)} via prep_data.py\n')
         f.write(f'# {len(kept)} pairs after dedupe\n')
         f.write('# Format: "User: <question>" / "Joe: <answer>" pairs.\n')
@@ -152,8 +163,13 @@ def prep(name, input_path):
     print(f'Internal dedupe:     -{intra_removed}')
     print(f'Train dedupe:        -{removed_train}')
     print(f'Intra new dedupe:    -{removed_intra}')
-    print(f'Output:              {len(kept)} pairs → {unmerged_path}')
-    print(f'Ready for review.    Run: python3 merge_unmerged.py --name {name}')
+    print(f'Output:              {len(kept)} pairs → {dirty_path}')
+    with open(dirty_path, 'rb') as f:
+        digest = hashlib.sha256(f.read()).hexdigest()
+    print(f'SHA256:              {digest}')
+    print('Review every block, then record dirty-data.review.txt with this SHA256.')
+    print(f'After review:        python3 merge_dirty_data.py {name}')
+    print(f'If a second review was requested, run: python3 merge_dirty_data.py --require-v2 {name}')
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Prepare raw data for expert review')

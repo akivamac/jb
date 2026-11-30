@@ -8,4 +8,8 @@ REQUIREMENTS:
 - NO `(N)` IDs anywhere.
 - Distinct arcs, natural back-and-forth (clarify, follow-up, example, correction). Domain appropriate.
 - Avoid train dups (norm first q). Intra-arc sim<0.85.
-- Output: data/_gen/mt_arch/EXPERT_mt_0..4.txt, each 300 blocks. Include ARCS.md.
+- Output: put AI-authored candidate blocks into
+  `data/experts/EXPERT/dirty-data.txt`, preserving blank-line separators.
+  Do not write to `*_train.txt` or use scripts to create training content.
+  The dirty data must be deduplicated/formatted by the data utility and
+  reviewed by an agent before it can be merged.

@@ -1,9 +1,9 @@
-"""pipeline.py — screen + dedup-account + review-verdict + merge for one expert.
+"""pipeline.py — screen, account for deduplication, and stage candidates.
 
 Usage:
   python3 pipeline.py screen <expert>     # validate + dedup vs train + intra-set, write *_clean.txt + report
   python3 pipeline.py stats <expert>      # print report only
-  python3 pipeline.py merge <expert>      # merge accepted (clean + AC-verified) into train.txt
+  python3 pipeline.py merge <expert>      # stage screened blocks into dirty-data.txt
 
 Screens every data/_gen/{expert}/gen_*.txt, in sorted order, accumulating a
 seen-set so cross-file and intra-file duplicates are caught. Every drop is
@@ -158,7 +158,8 @@ def merge(name):
             if line.startswith('User: '):
                 train_qs.add(norm(line[6:]))
     added = dtrain = 0
-    with open(train_path, 'a') as tf:
+    dirty_path = os.path.join(BASE, name, 'dirty-data.txt')
+    with open(dirty_path, 'a') as tf:
         for b in blocks:
             fq = norm(next(x[6:] for x in b if x.startswith('User: ')))
             if fq in train_qs:
@@ -168,8 +169,8 @@ def merge(name):
             tf.write('\n'.join(b) + '\n\n')
             added += 1
     with open(os.path.join(edir, 'merge.log'), 'a') as lf:
-        lf.write(f'added={added} dropped_dup_vs_train={dtrain}\n')
-    print(f'{name}: MERGED {added} blocks (dropped {dtrain} as dup vs train)')
+        lf.write(f'staged={added} dropped_dup_vs_train={dtrain}\n')
+    print(f'{name}: STAGED {added} blocks (dropped {dtrain} as dup vs train)')
 
 def main():
     if len(sys.argv) < 3:

@@ -1,6 +1,6 @@
-"""merge_st.py — merge screened single-turn data into train.txt.
+"""merge_st.py — stage screened single-turn candidates into dirty-data.txt.
 Takes cleaned ST files from data/_gen/cleaned/ (*_st_*_clean.txt),
-dedups against train + intra-set, appends to {name}_train.txt.
+dedups against train + intra-set, appends to data/experts/{name}/dirty-data.txt.
 Usage: python3 merge_st.py [expert ...]  (default: all)
 """
 import os, re, sys
@@ -73,7 +73,8 @@ def merge(name):
         seen.add(nq)
         kept.append((q, a))
 
-    with open(train_path, 'a') as tf:
+    dirty_path = os.path.join(BASE, name, 'dirty-data.txt')
+    with open(dirty_path, 'a') as tf:
         for q, a in kept:
             tf.write(f'User: {q}\n')
             a_lines = a.split('\n')
@@ -82,7 +83,7 @@ def merge(name):
                 tf.write(f'{line}\n')
             tf.write('\n')
 
-    print(f'{name}: total_new={len(new_pairs)} merged={len(kept)} dropped_train={removed_train} dropped_intra={removed_self}')
+    print(f'{name}: total_new={len(new_pairs)} staged={len(kept)} dropped_train={removed_train} dropped_intra={removed_self}')
 
 if __name__ == '__main__':
     names = sys.argv[1:] or EXPERTS

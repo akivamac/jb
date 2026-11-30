@@ -2,11 +2,17 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>JoeBrain Training Dashboard</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%230969da'/%3E%3Ccircle cx='8' cy='8' r='3' fill='%23fff'/%3E%3C/svg%3E">
 <style>
 * { margin: 0; padding: 0; box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { min-width: 320px; }
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
 
 :root {
   --bg: #f6f8fa;
@@ -165,6 +171,32 @@ body {
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 16px;
   margin-bottom: 32px;
+}
+
+.card-skeleton {
+  min-height: 190px;
+  cursor: default;
+}
+.skeleton-line {
+  display: block;
+  height: 12px;
+  margin: 14px 0;
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--bg) 25%, var(--border) 50%, var(--bg) 75%);
+  background-size: 200% 100%;
+  animation: card-skeleton-shimmer 1.4s ease-in-out infinite;
+}
+.skeleton-line.title { width: 58%; height: 18px; margin: 4px 0 24px; }
+.skeleton-line.short { width: 68%; }
+.skeleton-line.button { width: 100%; height: 32px; margin-top: 24px; }
+@keyframes card-skeleton-shimmer {
+  to { background-position: -200% 0; }
+}
+.card-load-error {
+  grid-column: 1 / -1;
+  padding: 18px;
+  color: var(--error);
+  text-align: center;
 }
 
 .card {
@@ -1310,22 +1342,25 @@ details.panel > summary .feat-badge {
 /* ============ End new panels ============ */
 
 </style>
+<link rel="stylesheet" href="mobile.css">
 </head>
 <body>
 
 <div class="header">
+  <button type="button" class="mobile-menu-btn" id="mobile-menu-toggle" onclick="toggleMobileMenu()" aria-controls="header-actions" aria-expanded="false" aria-label="Open dashboard menu">☰</button>
   <h1>
     <svg viewBox="0 0 16 16"><path d="M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Zm7-3.25v2.992l2.028.812a.75.75 0 0 1-.557 1.392l-2.5-1A.751.751 0 0 1 7 8.25v-3.5a.75.75 0 0 1 1.5 0Z"/></svg>
     JoeBrain Training Dashboard
   </h1>
-  <div class="header-right">
+  <nav class="header-right" id="header-actions" aria-label="Dashboard actions">
     <a href="tools.html" style="color:var(--text-dim);font-size:13px;text-decoration:none;margin-right:8px">Tools</a>
     <span class="port-badge">port 9091</span>
     <button type="button" class="btn btn-thern" id="thern-btn" onclick="startThern()">Start thern.py</button>
     <button type="button" class="btn btn-start36" id="start36-btn" onclick="start36h()">Start start_36h.sh</button>
     <button type="button" class="icon-btn" id="dark-btn" onclick="toggleDark()" title="Toggle dark mode">☾</button>
-  </div>
+  </nav>
 </div>
+<div class="mobile-nav-overlay" id="mobile-nav-overlay" aria-hidden="true" onclick="closeMobileMenu()"></div>
 
 <div class="summary" id="summary">
   <div class="stat"><span class="dot"></span> <span id="sum-running">0</span> running</div>
@@ -1369,7 +1404,12 @@ details.panel > summary .feat-badge {
     <span class="count" id="filter-count"></span>
   </div>
 
-  <div class="cards" id="cards"></div>
+  <div class="cards" id="cards" aria-busy="true" aria-label="Loading expert cards">
+    <div class="card card-skeleton" aria-hidden="true"><span class="skeleton-line title"></span><span class="skeleton-line"></span><span class="skeleton-line short"></span><span class="skeleton-line button"></span></div>
+    <div class="card card-skeleton" aria-hidden="true"><span class="skeleton-line title"></span><span class="skeleton-line"></span><span class="skeleton-line short"></span><span class="skeleton-line button"></span></div>
+    <div class="card card-skeleton" aria-hidden="true"><span class="skeleton-line title"></span><span class="skeleton-line"></span><span class="skeleton-line short"></span><span class="skeleton-line button"></span></div>
+    <div class="card card-skeleton" aria-hidden="true"><span class="skeleton-line title"></span><span class="skeleton-line"></span><span class="skeleton-line short"></span><span class="skeleton-line button"></span></div>
+  </div>
 
   <div class="queue-bar" id="queue-bar">
     <span class="queue-label">Queue:</span>
@@ -1481,6 +1521,23 @@ let smoothEnabled = false;  // EMA smoothing toggle for the loss curve
 let detailResizeObserver = null;  // ResizeObserver for the detail chart
 let evalCache = {};  // {name:[{ts,seed,correct,total,accuracy}]}
 
+function setMobileMenuOpen(open) {
+  document.body.classList.toggle('mobile-nav-open', open);
+  const toggle = document.getElementById('mobile-menu-toggle');
+  const overlay = document.getElementById('mobile-nav-overlay');
+  toggle.setAttribute('aria-expanded', String(open));
+  toggle.setAttribute('aria-label', open ? 'Close dashboard menu' : 'Open dashboard menu');
+  overlay.setAttribute('aria-hidden', String(!open));
+}
+
+function toggleMobileMenu() {
+  setMobileMenuOpen(!document.body.classList.contains('mobile-nav-open'));
+}
+
+function closeMobileMenu() {
+  setMobileMenuOpen(false);
+}
+
 async function ssePost(endpoint, body) {
   const res = await fetch(API + endpoint, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body||{})});
   if (!res.ok) throw new Error('HTTP '+res.status);
@@ -1578,6 +1635,12 @@ async function fetchExperts() {
   } catch (e) {
     console.error('Failed to fetch experts:', e);
     setConnBadge(true);
+    const cardsEl = document.getElementById('cards');
+    if (!experts.length && cardsEl && cardsEl.getAttribute('aria-busy') === 'true') {
+      cardsEl.setAttribute('aria-busy', 'false');
+      cardsEl.removeAttribute('aria-label');
+      cardsEl.innerHTML = '<div class="card-load-error" role="status">Could not load experts. Retrying shortly…</div>';
+    }
   }
 }
 
@@ -1794,6 +1857,8 @@ function filteredExperts() {
 function render() {
   const cardsEl = document.getElementById('cards');
   const visible = filteredExperts();
+  cardsEl.setAttribute('aria-busy', 'false');
+  cardsEl.removeAttribute('aria-label');
 
   // Summary
   const running = experts.filter(e => e.running);
@@ -3312,7 +3377,7 @@ async function runTestSuite(name) {
   const resultsEl = document.getElementById('test-results');
   const btn = document.querySelector('[onclick="runTestSuite(\'' + name + '\')"]');
   suiteEl.style.display = 'block';
-  summaryEl.innerHTML = '<span style="color:var(--text-dim)"><span class="spinner"></span> Sampling 30 random questions...</span>';
+  summaryEl.innerHTML = '<span style="color:var(--text-dim)"><span class="spinner"></span> Sampling questions with Test Chat settings...</span>';
   resultsEl.innerHTML = '';
   if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>'; }
   let done = false;
@@ -3327,7 +3392,14 @@ async function runTestSuite(name) {
   };
 
   try {
-    const res = await fetch(API + '/api/test-stream?name=' + encodeURIComponent(name));
+    const params = new URLSearchParams({
+      name,
+      temp: String(testParams.temp),
+      top_k: String(testParams.top_k),
+      max_new: String(testParams.max_new),
+      window: String(testParams.window),
+    });
+    const res = await fetch(API + '/api/test-stream?' + params);
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
@@ -3355,7 +3427,10 @@ async function runTestSuite(name) {
         const icon = ev.correct ? '<span class="test-pass">&#10003;</span>' : '<span class="test-fail">&#10007;</span>';
         const row = document.createElement('div');
         row.className = 'test-row';
-        row.innerHTML = `<div class="test-q">${icon} <strong>${escHtml(ev.question)}</strong></div>
+        const contextNote = ev.history_turns
+          ? `<div class="test-expect">Context included: ${ev.history_turns} prior turn${ev.history_turns === 1 ? '' : 's'}</div>`
+          : '';
+        row.innerHTML = `${contextNote}<div class="test-q">${icon} <strong>${escHtml(ev.question)}</strong></div>
           <div class="test-expect">Expected: ${escHtml(ev.expected)}</div>
           <div class="test-actual">Got: ${escHtml(ev.actual)}</div>`;
         resultsEl.appendChild(row);
@@ -3857,9 +3932,9 @@ async function doMergeRun() {
     const data = await jsonPost('/api/merge-review', {action:'merge', expert});
     if (data && data.result) {
       const r = data.result;
-      showToast('Merged ' + (r.merged || '?') + ', removed train: ' + (r.removed_train || '?') + ', removed self: ' + (r.removed_self || '?'), 'success');
+      showToast('Staged ' + (r.staged || '?') + ', removed train: ' + (r.removed_train || '?') + ', removed self: ' + (r.removed_self || '?'), 'success');
     }
-  } catch (e) { showToast('Merge failed: ' + e.message, 'error'); }
+  } catch (e) { showToast('Staging failed: ' + e.message, 'error'); }
 }
 
 // --- Wizard (feat 46) ---
@@ -3976,6 +4051,9 @@ function populateMergeExpert() {
 // --- Init ---
 updateStickyOffsets();
 window.addEventListener('resize', updateStickyOffsets);
+document.getElementById('header-actions').addEventListener('click', (event) => {
+  if (event.target.closest('a, button')) closeMobileMenu();
+});
 populateSampleExpert();
 populateMergeExpert();
 
@@ -3997,6 +4075,7 @@ document.addEventListener('keydown', (event) => {
   if (event.metaKey || event.ctrlKey || event.altKey) return;
 
   if (event.key === 'Escape') {
+    if (document.body.classList.contains('mobile-nav-open')) { closeMobileMenu(); event.preventDefault(); return; }
     if (document.getElementById('modal-overlay').classList.contains('active')) { closeModal(); event.preventDefault(); return; }
     if (document.getElementById('history-overlay').classList.contains('active')) { closeHistoryPopup(); event.preventDefault(); return; }
     if (currentDetailExpert && document.getElementById('detail-page').classList.contains('active')) {

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-panel_merge_review.py — review & merge multi-turn training blocks.
+panel_merge_review.py — review & stage multi-turn candidate blocks.
 
 Ports the exact dedup/merge logic from merge_mt.py (blocks split on blank
 lines; a block is ACCEPTED only when its index is accepted in BOTH v1 and v2;
@@ -11,13 +11,13 @@ this file mirrors merge_mt.py line-for-line where behavior overlaps.
 Paths:
   chunks:    data/_gen/prompts_mt/{chunk}.txt
   verdicts:  data/_gen/prompts_review_mt/{chunk}_v1.txt / {chunk}_v2.txt
-  output:    data/experts/{expert}/{expert}_train.txt (appended)
+  output:    data/experts/{expert}/dirty-data.txt (appended)
 
 Actions (mutually exclusive):
   --list                      list reviewable chunks + v1/v2 verdict status
   --show CHUNK                show per-index blocks + current v1/v2 verdicts
   --verdict CHUNK INDEX V     record VERDICT (ACCEPT|REJECT) for a block index
-  --merge EXPERT              merge dual-accepted blocks into {expert}_train.txt
+  --merge EXPERT              stage dual-accepted blocks into dirty-data.txt
 
 Flags:
   --reviewer {v1,v2}   verdict file to write via --verdict (default v1)
@@ -230,7 +230,8 @@ def merge_expert(name):
         kept.append((chunk, i, block))
 
     added = 0
-    with open(train_path, 'a') as tf:
+    dirty_path = os.path.join(BASE, name, 'dirty-data.txt')
+    with open(dirty_path, 'a') as tf:
         for chunk, i, block in kept:
             tf.write('\n'.join(block) + '\n\n')
             added += 1
@@ -238,7 +239,7 @@ def merge_expert(name):
     return {
         'expert': name,
         'dual_accepted': len(accepted),
-        'merged': added,
+        'staged': added,
         'removed_train': removed_train,
         'removed_self': removed_self,
         'missing_chunks': missing_chunks,
@@ -251,7 +252,7 @@ def main():
     ap.add_argument('--show', metavar='CHUNK', help='Show chunk blocks + verdict status')
     ap.add_argument('--verdict', metavar=('CHUNK', 'INDEX', 'VERDICT'), nargs=3,
                     help='Record a verdict: CHUNK INDEX ACCEPT|REJECT')
-    ap.add_argument('--merge', metavar='EXPERT', help='Merge accepted blocks into expert train.txt')
+    ap.add_argument('--merge', metavar='EXPERT', help='Stage accepted blocks into expert dirty-data.txt')
     ap.add_argument('--reviewer', choices=['v1', 'v2'], default='v1',
                     help='Reviewer file to write for --verdict (default v1)')
     ap.add_argument('--json', action='store_true', help='Machine-readable JSON output')
@@ -317,7 +318,7 @@ def main():
                 print(f"ERROR: {res['error']}")
                 sys.exit(1)
             print(f"expert {res['expert']}: dual_accepted={res['dual_accepted']} -> "
-                  f"merged={res['merged']} (dropped {res['removed_train']} train / "
+                  f"staged={res['staged']} (dropped {res['removed_train']} train / "
                   f"{res['removed_self']} self)")
             if res['missing_chunks']:
                 print(f"missing reviews: {res['missing_chunks']}")

@@ -2,11 +2,17 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>JoeBrain Training Dashboard</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%230969da'/%3E%3Ccircle cx='8' cy='8' r='3' fill='%23fff'/%3E%3C/svg%3E">
 <style>
 * { margin: 0; padding: 0; box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { min-width: 320px; }
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
 
 :root {
   --bg: #f6f8fa;
@@ -1311,6 +1317,7 @@ details.panel > summary .feat-badge {
 /* ============ End new panels ============ */
 
 </style>
+<link rel="stylesheet" href="mobile.css">
 </head>
 <body>
 
@@ -1417,7 +1424,7 @@ details.panel > summary .feat-badge {
   <div class="panel-actions">
     <button type="button" class="btn btn-train" onclick="doMergeList()">List chunks</button>
     <select id="merge-expert" style="padding:4px 6px;font-size:12px;border:1px solid var(--border);border-radius:4px;background:var(--surface);color:var(--text)"></select>
-    <button type="button" class="btn btn-train" onclick="doMergeRun()">Merge</button>
+    <button type="button" class="btn btn-train" onclick="doMergeRun()">Stage accepted</button>
   </div>
   <div id="merge-chunks"></div>
 </details>
@@ -3842,9 +3849,9 @@ async function doMergeRun() {
     const data = await jsonPost('/api/merge-review', {action:'merge', expert});
     if (data && data.result) {
       const r = data.result;
-      showToast('Merged ' + (r.merged || '?') + ', removed train: ' + (r.removed_train || '?') + ', removed self: ' + (r.removed_self || '?'), 'success');
+      showToast('Staged ' + (r.staged || '?') + ', removed train: ' + (r.removed_train || '?') + ', removed self: ' + (r.removed_self || '?'), 'success');
     }
-  } catch (e) { showToast('Merge failed: ' + e.message, 'error'); }
+  } catch (e) { showToast('Staging failed: ' + e.message, 'error'); }
 }
 
 // --- Wizard (feat 46) ---

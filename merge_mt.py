@@ -1,7 +1,7 @@
-"""merge_mt.py — merge multi-turn training blocks.
+"""merge_mt.py — stage dual-reviewed multi-turn candidate blocks.
 Keeps whole conversation blocks ACCEPTED by BOTH reviewers, dedups against train
-(use the block's first question) + within new set, appends to {name}_train.txt.
-Logs to data/_gen/add_newline/merge_mt.log.
+(use the block's first question) + within new set, appends to dirty-data.txt.
+Logs to data/_gen/merge_mt.log.
 Usage: python3 merge_mt.py [expert ...]  (default: all)
 """
 import os, re, sys
@@ -102,6 +102,7 @@ for name in names:
     if not os.path.isdir(edir):
         continue
     train_path = os.path.join(BASE, name, f'{name}_train.txt')
+    dirty_path = os.path.join(BASE, name, 'dirty-data.txt')
     with open(train_path) as _tf:
         train_qs = set(norm(q) for q in (l[6:] for l in _tf if l.startswith('User: ')))
     review_dir = os.path.join(GEN, 'prompts_review_mt')
@@ -143,14 +144,12 @@ for name in names:
         kept.append((chunk, i, block))
 
     added = 0
-    with open(train_path, 'a') as tf:
+    with open(dirty_path, 'a') as tf:
         for chunk, i, block in kept:
             tf.write('\n'.join(block) + '\n\n')
             added += 1
 
-    add_newline_gen = os.path.join(GEN, 'add_newline')
-    os.makedirs(add_newline_gen, exist_ok=True)
-    log_path = os.path.join(add_newline_gen, 'merge_mt.log')
+    log_path = os.path.join(GEN, 'merge_mt.log')
     total_v1_rejects = 0
     total_v2_rejects = 0
     for f_name in sorted(os.listdir(edir)):
@@ -167,6 +166,6 @@ for name in names:
             total_v2_rejects += r2
     with open(log_path, 'a') as lf:
         lf.write(f"[{name}] dual-accepted={len(accepted)} dropped(train)={removed_train} "
-                 f"dropped(intra)={removed_self} MERGED={added} v1_rejects={total_v1_rejects} "
+                 f"dropped(intra)={removed_self} STAGED={added} v1_rejects={total_v1_rejects} "
                  f"v2_rejects={total_v2_rejects}\n")
-    print(f"{name}: accepted={len(accepted)} -> merged={added} (dup vs {removed_train}+{removed_self})")
+    print(f"{name}: accepted={len(accepted)} -> staged={added} (dup vs {removed_train}+{removed_self})")

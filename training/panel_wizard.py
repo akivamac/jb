@@ -7,7 +7,8 @@ Chains, in order, against the repo checkout:
   1. pretrain on the full corpus:      python3 training/train.py --steps N
   2. grow model capacity:              python3 grow_model.py --new_embed_dim 256 --new_layers 4
   3. seed the new expert:              copy data/model.npz -> data/experts/{name}/{name}.npz
-                                       copy data/train.txt   -> data/experts/{name}/{name}_train.txt
+                                       stage data/train.txt -> data/experts/{name}/dirty-data.txt
+  Training text must be cleaned and agent-reviewed before it enters *_train.txt.
 
 Refuses to clobber an existing expert unless --force. Emits one JSON step-status
 object per line for the dashboard:
@@ -112,21 +113,21 @@ def main():
     os.makedirs(expert_dir, exist_ok=True)
     errors = []
     dst_model = os.path.join(expert_dir, f'{name}.npz')
-    dst_train = os.path.join(expert_dir, f'{name}_train.txt')
+    dst_dirty = os.path.join(expert_dir, 'dirty-data.txt')
     if not os.path.exists(MODEL_NPZ):
         errors.append(f'{MODEL_NPZ} missing')
     else:
         shutil.copy2(MODEL_NPZ, dst_model)
     if os.path.exists(TRAIN_TXT):
-        shutil.copy2(TRAIN_TXT, dst_train)
+        shutil.copy2(TRAIN_TXT, dst_dirty)
     else:
         errors.append(f'{TRAIN_TXT} missing')
     if errors:
-        emit('seed', 'copy model.npz + train.txt', False, '; '.join(errors))
+        emit('seed', 'copy model.npz + train.txt to dirty-data.txt', False, '; '.join(errors))
         sys.exit(1)
-    emit('seed', f'cp model.npz -> {dst_model}; cp train.txt -> {dst_train}', True)
+    emit('seed', f'cp model.npz -> {dst_model}; stage train.txt -> {dst_dirty}', True)
     print(json_dumps({'step': 'done', 'expert': name, 'model': dst_model,
-                      'train': dst_train, 'ok': True}), flush=True)
+                      'dirty_data': dst_dirty, 'ok': True}), flush=True)
 
 
 if __name__ == '__main__':

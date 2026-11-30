@@ -24,4 +24,8 @@ PARTITIONING:
 DEDUPE:
 - Against train.txt norm(q); intra-seed and inter-seed sim<0.82.
 
-OUTPUT: the 3 files + a short PARTITIONS.md for EXPERT.
+OUTPUT: Put the AI-authored candidate blocks into
+`data/experts/EXPERT/dirty-data.txt`, preserving blank-line separators. Do not
+write to `*_train.txt` or use scripts to create training content. Then the
+dirty data must be deduplicated/formatted by the data utility and reviewed by
+an agent before it can be merged.

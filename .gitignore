@@ -29,3 +29,4 @@ data/test_deep_report.json
 
 # Secrets
 data/api_key
+.env.local

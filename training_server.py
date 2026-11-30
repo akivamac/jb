@@ -8,10 +8,12 @@ Usage:
 
 import json
 import math
+import ast
 import os
 import random
 import re
 import sys
+import struct
 import time
 import signal
 import subprocess
@@ -28,6 +30,7 @@ import zipfile
 import tempfile
 import hashlib
 import datetime
+import queue as queue_module
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(BASE, 'data')
@@ -458,14 +461,21 @@ def scan_stale_locks():
             stale.append(fname)
     return stale
 
-def find_expert_pid(name):
-    """Find PID of a live train_expert.py process for this expert (cmldine scan)."""
-    marker = f'train_expert.py --name {name}'
+def process_list():
     try:
         result = subprocess.run(['ps', 'aux'], capture_output=True, text=True, timeout=5)
-    except Exception:
-        return None
-    for line in result.stdout.splitlines()[1:]:
+        if result.returncode != 0:
+            raise RuntimeError(result.stderr.strip() or f'ps exited {result.returncode}')
+        return result.stdout.splitlines()[1:]
+    except Exception as e:
+        print(f'WARNING: unable to inspect processes: {e}', flush=True)
+        return []
+
+def find_expert_pid(name, processes=None):
+    """Find PID of a live train_expert.py process for this expert (cmldine scan)."""
+    marker = f'train_expert.py --name {name}'
+    lines = process_list() if processes is None else processes
+    for line in lines:
         if marker in line:
             parts = line.split()
             if parts:
@@ -477,21 +487,18 @@ def expert_is_running(name):
         return True
     return find_expert_pid(name) is not None
 
-def script_pid(marker):
+def script_pid(marker, processes=None):
     """Find PID of a running process whose cmdline contains marker."""
-    try:
-        result = subprocess.run(['ps', 'aux'], capture_output=True, text=True, timeout=5)
-    except Exception:
-        return None
-    for line in result.stdout.splitlines()[1:]:
+    lines = process_list() if processes is None else processes
+    for line in lines:
         if marker in line:
             parts = line.split()
             if parts:
                 return int(parts[1])
     return None
 
-def script_running(marker):
-    return script_pid(marker) is not None
+def script_running(marker, processes=None):
+    return script_pid(marker, processes) is not None
 
 def stop_script(marker):
     """SIGTERM the target process and its direct children (never the whole group)."""
@@ -774,41 +781,119 @@ def parse_last_data_line(log_path):
     except (ValueError, IndexError):
         return None
 
+_run_marker_cache = {}
+
+def parse_last_run_marker(log_path):
+    try:
+        st = os.stat(log_path)
+    except OSError:
+        return None, None
+    signature = (st.st_mtime_ns, st.st_size)
+    cached = _run_marker_cache.get(log_path)
+    if cached and cached[0] == signature:
+        return cached[1]
+
+    marker = None
+    try:
+        with open(log_path, errors='replace') as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith('#') and any(tag in line for tag in ('FINISH', 'START', 'RESUME')):
+                    marker = line
+    except OSError:
+        return None, None
+
+    ran_at = None
+    last_step = None
+    if marker:
+        match = re.search(r'\[([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8})\]', marker)
+        ran_at = match.group(1) if match else ''
+        match = re.search(r'step (\d+)', marker)
+        last_step = int(match.group(1)) if match else None
+    result = (ran_at, last_step)
+    _run_marker_cache[log_path] = (signature, result)
+    return result
+
 _bpe_stats_cache = {}  # {name: (train_mtime_ns, tokens, chars, coverage)} -> BPE efficiency (feat 15)
+_bpe_stats_pending = set()
+_bpe_stats_lock = threading.Lock()
+_bpe_job_queue = queue_module.Queue()
+_bpe_worker_started = False
+
+def _bpe_stats_worker():
+    while True:
+        name, key = _bpe_job_queue.get()
+        train_path = os.path.join(DATA, 'experts', name, f'{name}_train.txt')
+        try:
+            tokens = 0
+            chars = 0
+            vocab = set()
+            with open(train_path) as f:
+                for line in f:
+                    if not line.strip():
+                        continue
+                    chars += len(line)
+                    ids = TOK.encode(line.strip())
+                    tokens += len(ids)
+                    vocab.update(ids)
+            st = os.stat(train_path)
+            if (st.st_mtime_ns, st.st_size) == key:
+                stats = {
+                    'tokens': tokens,
+                    'chars': chars,
+                    'coverage': round(len(vocab) / 2000.0, 3),
+                }
+                with _bpe_stats_lock:
+                    _bpe_stats_cache[name] = (key, stats)
+        except Exception as e:
+            print(f'WARNING: unable to compute BPE stats for {name}: {e}', flush=True)
+            with _bpe_stats_lock:
+                _bpe_stats_cache[name] = (key, None)
+        finally:
+            with _bpe_stats_lock:
+                _bpe_stats_pending.discard(name)
+            _bpe_job_queue.task_done()
 
 def bpe_stats_for(name):
-    """Feature 15: token count, chars->tokens ratio, % of 2000-token vocab used."""
+    """Return cached BPE stats and compute missing values off the request thread."""
+    global _bpe_worker_started
     train_path = os.path.join(DATA, 'experts', name, f'{name}_train.txt')
     try:
         st = os.stat(train_path)
         key = (st.st_mtime_ns, st.st_size)
     except OSError:
         return None
-    cached = _bpe_stats_cache.get(name)
-    if cached and cached[0] == key:
+    with _bpe_stats_lock:
+        cached = _bpe_stats_cache.get(name)
+        if cached and cached[0] == key:
+            return cached[1]
+        if name in _bpe_stats_pending:
+            return None
+        _bpe_stats_pending.add(name)
+        if not _bpe_worker_started:
+            threading.Thread(target=_bpe_stats_worker, daemon=True).start()
+            _bpe_worker_started = True
+        _bpe_job_queue.put((name, key))
+    return None
+
+_train_line_cache = {}
+
+def train_line_count(path):
+    try:
+        st = os.stat(path)
+    except OSError:
+        return 0
+    signature = (st.st_mtime_ns, st.st_size)
+    cached = _train_line_cache.get(path)
+    if cached and cached[0] == signature:
         return cached[1]
     try:
-        tokens = 0
-        chars = 0
-        vocab = set()
-        with open(train_path) as f:
-            for line in f:
-                if not line.strip():
-                    continue
-                chars += len(line)
-                if TOK is not None:
-                    ids = TOK.encode(line.strip())
-                    tokens += len(ids)
-                    vocab.update(ids)
-        stats = {
-            'tokens': tokens,
-            'chars': chars,
-            'coverage': round(len(vocab) / 2000.0, 3) if TOK is not None else None,
-        }
-        _bpe_stats_cache[name] = (key, stats)
-        return stats
-    except Exception:
-        return None
+        with open(path) as f:
+            count = sum(1 for _ in f)
+    except OSError:
+        return 0
+    _train_line_cache[path] = (signature, count)
+    return count
 
 _data_hash_cache = {}  # {name: (train_mtime_ns, sha1hex)} -> retrain-recommended signal (feat 66)
 
@@ -841,6 +926,24 @@ def git_dirty_for(path):
         return bool(r.stdout.strip())
     except Exception:
         return False
+
+def git_dirty_paths(paths):
+    """Return dirty paths from one git status scan instead of one process per expert."""
+    try:
+        result = subprocess.run(
+            ['git', 'status', '--porcelain', '--', *paths],
+            capture_output=True, text=True, timeout=10, cwd=BASE,
+        )
+        if result.returncode != 0:
+            raise RuntimeError(result.stderr.strip() or f'git status exited {result.returncode}')
+        dirty = set()
+        for line in result.stdout.splitlines():
+            path = line[3:].strip()
+            dirty.add(path.split(' -> ', 1)[-1])
+        return dirty
+    except Exception as e:
+        print(f'WARNING: unable to inspect training-data git status: {e}', flush=True)
+        return set()
 
 def fleet_resources():
     """Feature 71: CPU/RAM/disk meters for the summary bar."""
@@ -894,7 +997,52 @@ def parse_target_from_log(log_path):
         return int(m.group(1))
     return None
 
-def get_expert_info(name, cfg_entry):
+_model_info_cache = {}
+
+def model_card_metadata(model_path):
+    try:
+        st = os.stat(model_path)
+    except OSError:
+        return None
+    signature = (st.st_mtime_ns, st.st_size)
+    cached = _model_info_cache.get(model_path)
+    if cached and cached[0] == signature:
+        return cached[1]
+    if NP is None:
+        return None
+
+    try:
+        with NP.load(model_path, allow_pickle=False) as archive:
+            metadata = {
+                key: int(archive[key].item())
+                for key in ('__n_layers__', '__embed_dim__', '__seq_len__')
+                if key in archive.files
+            }
+
+        param_count = 0
+        with zipfile.ZipFile(model_path) as archive:
+            for member in archive.infolist():
+                filename = member.filename.rsplit('/', 1)[-1]
+                if not filename.startswith('p_') or not filename.endswith('.npy'):
+                    continue
+                with archive.open(member) as array_file:
+                    magic = array_file.read(8)
+                    if magic[:6] != b'\x93NUMPY':
+                        raise ValueError(f'invalid NumPy array header in {member.filename}')
+                    major = magic[6]
+                    length_bytes = array_file.read(2 if major == 1 else 4)
+                    header_length = struct.unpack('<H' if major == 1 else '<I', length_bytes)[0]
+                    header = ast.literal_eval(array_file.read(header_length).decode('latin1').strip())
+                    param_count += math.prod(header['shape'])
+        metadata['params'] = param_count
+        _model_info_cache[model_path] = (signature, metadata)
+        return metadata
+    except Exception as e:
+        print(f'WARNING: unable to read model metadata from {model_path}: {e}', flush=True)
+        _model_info_cache[model_path] = (signature, None)
+        return None
+
+def get_expert_info(name, cfg_entry, processes=None, dirty_paths=None):
     log_path = get_log_path(name)
     lock_path = get_lock_path(name)
     model_path = get_model_path(name, cfg_entry.get('file', ''))
@@ -939,32 +1087,15 @@ def get_expert_info(name, cfg_entry):
     # Model metadata
     if os.path.exists(model_path):
         info['file_size'] = os.path.getsize(model_path)
-        try:
-            if NP is None:
-                raise ImportError("numpy not available")
-            data = NP.load(model_path, allow_pickle=False)
-            meta_keys = {}
-            for k in data.files:
-                if k.startswith('__'):
-                    v = data[k]
-                    meta_keys[k] = v.item() if v.ndim == 0 else v
-            param_count = 0
-            for k in data.files:
-                if k.startswith('p_'):
-                    param_count += data[k].size
-            info['params'] = param_count
-            info['layers'] = int(meta_keys.get('__n_layers__', 0))
-            info['dim'] = int(meta_keys.get('__embed_dim__', 0))
-            info['seq_len'] = int(meta_keys.get('__seq_len__', 0))
-        except Exception:
-            pass
+        metadata = model_card_metadata(model_path)
+        if metadata:
+            info['params'] = metadata.get('params')
+            info['layers'] = metadata.get('__n_layers__', 0)
+            info['dim'] = metadata.get('__embed_dim__', 0)
+            info['seq_len'] = metadata.get('__seq_len__', 0)
 
     if os.path.exists(train_path):
-        try:
-            with open(train_path) as f:
-                info['train_lines'] = sum(1 for _ in f)
-        except Exception:
-            pass
+        info['train_lines'] = train_line_count(train_path)
 
     last_data = parse_last_data_line(log_path)
     if last_data:
@@ -1013,7 +1144,7 @@ def get_expert_info(name, cfg_entry):
 
     # Fallback: live train_expert.py process not covered by training dict or lock
     if not info['running'] and not (time.time() - just_stopped.get(name, 0) < 20):
-        live_pid = find_expert_pid(name)
+        live_pid = find_expert_pid(name, processes)
         if live_pid is not None:
             info['running'] = True
             training[name] = {
@@ -1032,31 +1163,16 @@ def get_expert_info(name, cfg_entry):
                 break
 
     # Last-trained timestamp/step from log (feat 80)
-    hist_path = log_path
-    if os.path.exists(hist_path):
-        try:
-            with open(hist_path, 'rb') as f:
-                for line in f:
-                    pass
-            with open(hist_path) as f:
-                mark = None
-                for line in f:
-                    line = line.strip()
-                    if line.startswith('#') and ('FINISH' in line or 'START' in line or 'RESUME' in line):
-                        mark = line
-                if mark:
-                    m = re.search(r'\[([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8})\]', mark)
-                    info['ran_at'] = m.group(1) if m else ''
-                    sm = re.search(r'step (\d+)', mark)
-                    info['last_step'] = int(sm.group(1)) if sm else None
-        except Exception:
-            pass
+    info['ran_at'], info['last_step'] = parse_last_run_marker(log_path)
 
     # BPE stats + data hash + git dirty + EMA ETA (feats 15/66/83/55)
     if TOK is not None:
         info['bpe'] = bpe_stats_for(name)
     info['data_hash'] = data_hash_for(name)
-    info['git_dirty'] = git_dirty_for(os.path.relpath(train_path, BASE))
+    train_relpath = os.path.relpath(train_path, BASE)
+    info['git_dirty'] = (
+        git_dirty_for(train_relpath) if dirty_paths is None else train_relpath in dirty_paths
+    )
     info['eta'] = smart_eta(info['step'], info['target'], info['speed'])
     info['paused'] = bool(training.get(name, {}).get('paused', False)) if info['running'] else False
 
@@ -1250,14 +1366,14 @@ def build_test_prompt(msg):
     return new_turn
 
 def _load_qa_pairs(name):
-    """Parse User:/Joe: Q&A pairs for an expert.
+    """Parse User:/Joe: turns, retaining preceding turns within each block.
 
-    Prefers the expert's training data ({name}_train.txt) — that's the content
-    we actually edit — and falls back to the static {name}_test.txt so old
-    hand-maintained lists don't go stale. Returns (pairs, source, available)
-    or (None, None, 0) when nothing parseable exists.
+    Prefer held-out examples from {name}_test.txt and fall back to the training
+    corpus when no usable test pairs exist. Blank lines separate conversation
+    blocks. Each pair is (history, question, expected); history contains the
+    earlier User/Joe turns from the same block.
     """
-    for fname, label in ((f'{name}_train.txt', 'train'), (f'{name}_test.txt', 'test')):
+    for fname, label in ((f'{name}_test.txt', 'test'), (f'{name}_train.txt', 'train')):
         path = os.path.join(DATA, 'experts', name, fname)
         if not os.path.exists(path):
             continue
@@ -1267,18 +1383,26 @@ def _load_qa_pairs(name):
         except Exception:
             continue
         pairs = []
+        history = []
         current_q = None
-        current_a = None
-        for line in content.strip().split('\n'):
+        current_q_history = []
+        for line in content.splitlines():
+            if not line.strip():
+                history = []
+                current_q = None
+                continue
             if line.startswith('User:'):
-                if current_q is not None and current_a is not None:
-                    pairs.append((current_q, current_a))
                 current_q = line[5:].strip()
-                current_a = None
-            elif line.startswith('Joe:'):
-                current_a = line[4:].strip()
-        if current_q and current_a:
-            pairs.append((current_q, current_a))
+                current_q_history = list(history)
+            elif line.startswith('Joe:') and current_q is not None:
+                answer = line[4:].strip()
+                if current_q and answer:
+                    pairs.append((current_q_history, current_q, answer))
+                    history = current_q_history + [
+                        {'role': 'user', 'content': current_q},
+                        {'role': 'joe', 'content': answer},
+                    ]
+                current_q = None
         if pairs:
             return pairs, label, len(pairs)
     return None, None, 0
@@ -1315,6 +1439,34 @@ def generate_stream(model, prompt, max_new=150):
             buf = buf[-reserve:]
     if buf:
         yield buf
+
+def test_generation_options(temperature, top_k, max_new):
+    try:
+        temperature = float(temperature)
+    except (TypeError, ValueError):
+        temperature = 1.0
+    if not math.isfinite(temperature):
+        temperature = 1.0
+    temperature = max(0.0, min(2.0, temperature))
+    try:
+        top_k = int(top_k)
+    except (TypeError, ValueError):
+        top_k = 40
+    top_k = max(0, min(100, top_k))
+    try:
+        max_new = int(max_new)
+    except (TypeError, ValueError):
+        max_new = 150
+    max_new = max(1, min(500, max_new))
+    return temperature, top_k, max_new
+
+def generate_test_answer(model, prompt, temperature=1.0, top_k=40, max_new=150):
+    if temperature > 0:
+        answer, _stopped = generate_variant(
+            model, prompt, max_new=max_new, temperature=temperature, top_k=top_k
+        )
+        return answer
+    return ''.join(generate_stream(model, prompt, max_new=max_new))
 
 # --- HTTP Handler ---
 
@@ -1355,14 +1507,28 @@ class TrainingHandler(BaseHTTPRequestHandler):
             qs = parse_qs(parsed.query)
             name = qs.get('name', [''])[0].strip()
             seed = qs.get('seed', [''])[0].strip()
-            self._handle_test_suite(name, seed=seed)
+            self._handle_test_suite(
+                name,
+                seed=seed,
+                temperature=qs.get('temp', ['1.0'])[0],
+                top_k=qs.get('top_k', ['40'])[0],
+                max_new=qs.get('max_new', ['150'])[0],
+                window=qs.get('window', ['4'])[0],
+            )
             return
 
         if parsed.path == '/api/test-stream':
             qs = parse_qs(parsed.query)
             name = qs.get('name', [''])[0].strip()
             seed = qs.get('seed', [''])[0].strip()
-            self._handle_test_stream(name, seed=seed)
+            self._handle_test_stream(
+                name,
+                seed=seed,
+                temperature=qs.get('temp', ['1.0'])[0],
+                top_k=qs.get('top_k', ['40'])[0],
+                max_new=qs.get('max_new', ['150'])[0],
+                window=qs.get('window', ['4'])[0],
+            )
             return
 
         if parsed.path == '/api/events':
@@ -1543,20 +1709,24 @@ class TrainingHandler(BaseHTTPRequestHandler):
         cleanup_stale()
         sync_state()
         cfg = read_experts_config()
+        entries = [e for e in cfg.get('experts', []) if e.get('enabled', True)]
+        processes = process_list()
+        dirty_paths = git_dirty_paths([
+            os.path.relpath(os.path.join(DATA, 'experts', e['name'], f"{e['name']}_train.txt"), BASE)
+            for e in entries
+        ])
         with _state_lock:
             experts = []
-            for entry in cfg.get('experts', []):
-                if not entry.get('enabled', True):
-                    continue
-                info = get_expert_info(entry['name'], entry)
+            for entry in entries:
+                info = get_expert_info(entry['name'], entry, processes, dirty_paths)
                 experts.append(info)
             payload = {
                 'experts': experts,
                 'max_concurrent': max_concurrent,
                 'running_count': count_running(),
                 'queue': [item['name'] for item in queue],
-                'thern_running': script_running('thern.py'),
-                'start36_running': script_running('start_36h.sh'),
+                'thern_running': script_running('thern.py', processes),
+                'start36_running': script_running('start_36h.sh', processes),
                 'watcher': cfg.get('watcher', {}),
                 'resources': fleet_resources(),
                 'avg_loss': (round(sum(e['loss'] for e in experts if e.get('loss') is not None) /
@@ -1624,18 +1794,22 @@ class TrainingHandler(BaseHTTPRequestHandler):
 
     def _snapshot(self, cfg):
         experts = []
-        for entry in cfg.get('experts', []):
-            if not entry.get('enabled', True):
-                continue
-            info = get_expert_info(entry['name'], entry)
+        entries = [e for e in cfg.get('experts', []) if e.get('enabled', True)]
+        processes = process_list()
+        dirty_paths = git_dirty_paths([
+            os.path.relpath(os.path.join(DATA, 'experts', e['name'], f"{e['name']}_train.txt"), BASE)
+            for e in entries
+        ])
+        for entry in entries:
+            info = get_expert_info(entry['name'], entry, processes, dirty_paths)
             experts.append(info)
         payload = {
             'experts': experts,
             'max_concurrent': max_concurrent,
             'running_count': count_running(),
             'queue': [item['name'] for item in queue],
-            'thern_running': script_running('thern.py'),
-            'start36_running': script_running('start_36h.sh'),
+            'thern_running': script_running('thern.py', processes),
+            'start36_running': script_running('start_36h.sh', processes),
             'watcher': cfg.get('watcher', {}),
             'resources': fleet_resources(),
             'avg_loss': (round(sum(e['loss'] for e in experts if e.get('loss') is not None) /
@@ -2132,7 +2306,8 @@ class TrainingHandler(BaseHTTPRequestHandler):
             self._json({'error': f'failed to start start_36h.sh: {e}'}, 500)
 
 
-    def _handle_test_suite(self, name, seed=None):
+    def _handle_test_suite(self, name, seed=None, temperature=1.0, top_k=40, max_new=150, window=4):
+        temperature, top_k, max_new = test_generation_options(temperature, top_k, max_new)
         if not name:
             self._json({'error': 'missing name param'}, 400)
             return
@@ -2173,12 +2348,11 @@ class TrainingHandler(BaseHTTPRequestHandler):
 
         results = []
         correct = 0
-        for question, expected in query_set:
-            prompt = build_test_prompt(question)
+        for history, question, expected in query_set:
+            prompt = build_prompt(history, question, window=window, seq_len=model.T) if history else build_test_prompt(question)
             actual = ''
             try:
-                for chunk in generate_stream(model, prompt):
-                    actual += chunk
+                actual = generate_test_answer(model, prompt, temperature, top_k, max_new)
             except Exception:
                 pass
 
@@ -2191,6 +2365,7 @@ class TrainingHandler(BaseHTTPRequestHandler):
                 'expected': expected,
                 'actual': actual,
                 'correct': is_correct,
+                'history_turns': len(history) // 2,
             })
 
         total = len(results)
@@ -2221,7 +2396,8 @@ class TrainingHandler(BaseHTTPRequestHandler):
             'results': results,
         })
 
-    def _handle_test_stream(self, name, seed=None):
+    def _handle_test_stream(self, name, seed=None, temperature=1.0, top_k=40, max_new=150, window=4):
+        temperature, top_k, max_new = test_generation_options(temperature, top_k, max_new)
         if not name:
             self._json({'error': 'missing name param'}, 400)
             return
@@ -2274,17 +2450,15 @@ class TrainingHandler(BaseHTTPRequestHandler):
             correct = 0
             total = len(query_set)
             count = 0
-            for question, expected in query_set:
+            for history, question, expected in query_set:
                 count += 1
-                prompt = build_test_prompt(question)
+                prompt = build_prompt(history, question, window=window, seq_len=model.T) if history else build_test_prompt(question)
                 actual = ''
                 tok_count = 0
                 q_start = time.time()
                 try:
-                    for chunk in generate_stream(model, prompt):
-                        actual += chunk
-                        if chunk:
-                            tok_count = len(TOK.encode(actual))
+                    actual = generate_test_answer(model, prompt, temperature, top_k, max_new)
+                    tok_count = len(TOK.encode(actual))
                 except Exception:
                     pass
                 is_correct = _keyword_match(expected, actual)
@@ -2300,6 +2474,7 @@ class TrainingHandler(BaseHTTPRequestHandler):
                     'expected': expected,
                     'actual': actual,
                     'correct': is_correct,
+                    'history_turns': len(history) // 2,
                     'correct_so_far': correct,
                     'total': total,
                     'sampled': len(query_set),
