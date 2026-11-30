@@ -38,6 +38,27 @@ requested, provide a matching, independently authored
 <expert>`; only blocks accepted by both reviewers are merged. `prep_data.py`
 prints the SHA-256 and the command to run after review.
 
+## Context-only training examples
+
+Use `prev:` to provide conversation context without training the model to
+reproduce it. Put the desired user/assistant turns after `train:`; only those
+tokens contribute to training loss:
+
+```text
+prev:
+Joe: I gave you the wrong answer earlier.
+User: That is not what you said before.
+train:
+User: Can you correct it?
+Joe: You are right, I am sorry for the confusion. The correct answer is ...
+```
+
+Keep both markers on their own lines inside one corpus block. The `prev:`
+section and the markers are passed as context only; the `train:` section is
+trained normally. Only complete pairs under `train:` count toward a requested
+pair total; `prev:` dialogue does not count. Existing corpus blocks without
+these markers keep their current behavior.
+
 ## Candidate and brief size limits
 
 - Append at most 300 complete pairs at once. Split larger requests into

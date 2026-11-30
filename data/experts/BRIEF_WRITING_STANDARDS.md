@@ -41,6 +41,13 @@ After the first line, use concise headings to specify:
   belong between corpus lines; a blank line ends the response.
 - **Multi-turn coverage:** If about half of a dataset should be multi-turn,
   state that target and limit each multi-turn block to 4 pairs/turns.
+- **Context-only examples:** When prior dialogue is useful, use standalone
+  `prev:` and `train:` lines in one block. The `prev:` section provides context
+  only: it is not trained and does not count toward the requested pair total.
+  Count each `User:`/`Joe:` pair under `train:` normally. Keep the whole block
+  free of blank lines. Use this format only when prior dialogue materially
+  helps and fits the expert's scope; do not force correction or apology examples
+  into unrelated briefs.
 - **Output format:** Match the target expert's existing training data format
   (normally `User: ...` followed by `Joe: ...`). State whether items should be
   separated, and how code, SVG, or other structured content should be shown.
@@ -66,6 +73,9 @@ After the first line, use concise headings to specify:
   `*_train.txt`. A brief never authorizes bypassing that pipeline.
 - Do not put generated candidate pairs, review verdicts, or approved training
   data in the brief file.
+- For any requested `prev:`/`train:` examples, make clear that only `train:`
+  content is a target and counted deliverable; prior dialogue is conditioning
+  context, not a candidate answer to reproduce.
 
 ## Suggested brief outline
 

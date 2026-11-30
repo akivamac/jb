@@ -13,4 +13,6 @@ Create exactly 110 complete pairs: about 55 one-turn pairs and about 55 turns fr
 Make every SVG syntactically valid and directly explain the requested concept. Use white backgrounds and black drawing elements only. Keep examples varied and uncluttered. Use under 11 answer lines normally and 15 lines at most; keep questions under 5 lines. Keep multi-turn answers shorter. Do not duplicate a diagram structure or supply an irrelevant illustration.
 
 ## Constraints
+Include exactly two two-pair multi-turn correction blocks using the context-only format: place the previous flawed SVG and relevant user feedback under `prev:`, then put the correction, brief apology, and valid replacement SVG under `train:`. Only the two `User:`/`Joe:` turns under `train:` count toward 110; content under `prev:` is context, not a counted pair. Put both markers on standalone lines and use no blank lines within either block.
+
 Place only the inline SVG XML in the `Joe:` response, without Markdown fences or candidate metadata. Prefer basic SVG shapes and short text labels. This brief creates instructions only; generated candidates must enter `dirty-data.txt`, be reviewed, and only then be eligible for merge.

@@ -65,6 +65,17 @@ Training briefs are instructions, not training data. Put each in
 `data/experts/BRIEF_WRITING_STANDARDS.md`. Briefs do not bypass the candidate
 pipeline.
 
+### Context-only training examples
+
+- A corpus block may use standalone `prev:` and `train:` lines. The `prev:`
+  section is included as model context but is masked from training loss.
+- Only content after `train:` is a training target. Count each
+  `User:`/`Joe:` pair in `train:` toward requested pair totals; do not count
+  `prev:` dialogue.
+- Use this format only when prior dialogue materially helps and fits the
+  expert's scope. Existing blocks without these markers keep their current
+  behavior.
+
 ## Training and validation
 
 - Training is normally managed from `python3 training_server.py` at
@@ -80,7 +91,13 @@ pipeline.
 - Check `git status --short` and inspect diffs; do not revert unrelated changes
   or bulk-delete untracked files. Keep active `dirty-data.txt`, training briefs,
   `data/_eval/`, `training/panel_*.py`, and `training_ui/tools.html`.
-- Commit model/config assets only when requested or required by the task.
+- By default, commit and push all safe pending repository changes to the
+  configured remote after completing the task. If the user explicitly limits
+  the push to a subset, push only that subset. Never include secrets or
+  credentials.
+- This whole-repository default includes existing working-tree changes unless
+  the user limits the requested scope. Preserve and inspect changes before
+  staging; do not discard them.
 - `rewrite_history.py` rewrites Git history and requires a force-push. Never run
   it without explicit user approval; it is not needed for the fresh local repo.
 - Never expose credentials from Git remotes or commit secrets.

@@ -20,6 +20,7 @@ import traceback
 
 sys.path.insert(0, os.path.dirname(__file__))
 from tokenizer import Tokenizer
+from corpus import encode_training_data
 from model import JoeBrain
 import subprocess
 
@@ -114,7 +115,7 @@ def train(steps=5000, lr=3e-4, seq_len=128, batch_size=8,
         if not os.path.exists(model_path) and os.path.exists(model_path_legacy):
             model_path = model_path_legacy
         tok.load(tok_path)
-        data = np.array(tok.encode(raw), dtype=np.int32)
+        data, target_mask = encode_training_data(tok, raw)
         model = JoeBrain.load(model_path)
         seq_len = model.T  # use the model's actual seq_len
         print(f"Resumed from saved model (vocab {tok.size}, Adam step {model.t})")
@@ -125,7 +126,7 @@ def train(steps=5000, lr=3e-4, seq_len=128, batch_size=8,
             print(f"Loaded tokenizer (vocab {tok.size})")
         else:
             tok.build(raw)
-        data = np.array(tok.encode(raw), dtype=np.int32)
+        data, target_mask = encode_training_data(tok, raw)
         model = JoeBrain(
             vocab_size=tok.size,
             embed_dim=embed_dim,
@@ -134,6 +135,7 @@ def train(steps=5000, lr=3e-4, seq_len=128, batch_size=8,
             seq_len=seq_len,
         )
 
+    has_context_only = not np.all(target_mask)
     total_params = sum(v.size for v in model.p.values())
     print(f"Parameters: {total_params:,}")
     print(f"Training for {steps} steps | lr={lr} | seq={seq_len} | batch={batch_size}\n")
@@ -202,8 +204,11 @@ def train(steps=5000, lr=3e-4, seq_len=128, batch_size=8,
             starts = np.random.randint(0, len(data) - seq_len - 1, size=batch_size)
             x_batch = np.stack([data[s:s + seq_len] for s in starts])        # (B, T)
             y_batch = np.stack([data[s + 1:s + seq_len + 1] for s in starts])  # (B, T)
+            batch_mask = (np.stack([
+                target_mask[s + 1:s + seq_len + 1] for s in starts
+            ]) if has_context_only else None)
             logits, cache = model.forward(x_batch)   # (B, T, V)
-            batch_loss, dlogits = model.loss(logits, y_batch)
+            batch_loss, dlogits = model.loss(logits, y_batch, mask=batch_mask)
             model.backward(dlogits, cache)
 
             eff_lr = lr if resume else cosine_lr(step, steps, lr)

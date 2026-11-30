@@ -32,6 +32,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from tokenizer import Tokenizer
 from console_watch import mom_on_console
+from corpus import encode_training_data
 
 BACKEND = 'mlx'
 
@@ -269,8 +270,9 @@ def train_expert(name, steps=2000, lr=3e-4, seq_len=128, batch_size=8,
         raw = f.read()
     print(f"Training text: {len(raw):,} characters from {data_path}")
 
-    data = np.array(tok.encode(raw), dtype=np.int32)
+    data, target_mask = encode_training_data(tok, raw)
     print(f"Encoded: {len(data):,} tokens")
+    has_context_only = not np.all(target_mask)
 
     JB = get_model_class()
     if os.path.exists(model_path):
@@ -301,8 +303,11 @@ def train_expert(name, steps=2000, lr=3e-4, seq_len=128, batch_size=8,
     print(f"Training for {steps} steps | lr={lr} | seq={seq_len} | batch={batch_size}\n")
 
     blocks = split_blocks(raw)
-    conv_mode = force_conversations or detect_conversation_format(blocks)
+    conv_mode = (not has_context_only
+                 and (force_conversations or detect_conversation_format(blocks)))
     conv_groups = None
+    if has_context_only:
+        print("  [context-only] prev: tokens are context; loss is applied only to train:")
     if conv_mode:
         conv_groups = build_conversation_groups(tok, blocks, window)
         conv_groups = [g for g in conv_groups if len(g) >= seq_len + 1]
@@ -424,13 +429,17 @@ def train_expert(name, steps=2000, lr=3e-4, seq_len=128, batch_size=8,
                 starts = [np.random.randint(0, len(conv_groups[g]) - seq_len) for g in gidx]
                 x_batch = np.stack([conv_groups[g][s:s + seq_len] for g, s in zip(gidx, starts)])
                 y_batch = np.stack([conv_groups[g][s + 1:s + seq_len + 1] for g, s in zip(gidx, starts)])
+                batch_mask = None
             else:
                 starts = np.random.randint(0, len(data) - seq_len, size=batch_size)
                 x_batch = np.stack([data[s:s + seq_len] for s in starts])
                 y_batch = np.stack([data[s + 1:s + seq_len + 1] for s in starts])
+                batch_mask = (np.stack([
+                    target_mask[s + 1:s + seq_len + 1] for s in starts
+                ]) if has_context_only else None)
 
             logits, cache = model.forward(x_batch)
-            batch_loss, dlogits = model.loss(logits, y_batch)
+            batch_loss, dlogits = model.loss(logits, y_batch, mask=batch_mask)
             if not np.isfinite(batch_loss):
                 nan_steps += 1
                 with open(log_path, "a") as lf:
