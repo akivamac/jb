@@ -15,4 +15,4 @@ Make every SVG self-contained, valid, and clearly tied to the emotion requested.
 ## Constraints
 Include exactly two two-pair multi-turn correction blocks using the context-only format: place the previous flawed SVG and relevant user feedback under `prev:`, then put the correction, brief apology, and valid replacement SVG under `train:`. Only the two `User:`/`Joe:` turns under `train:` count toward 110; content under `prev:` is context, not a counted pair. Put both markers on standalone lines and use no blank lines within either block.
 
-Write only inline SVG XML in each `Joe:` answer, without Markdown fences or extra commentary. Use basic circles, ellipses, lines, paths, and simple text only when needed. Candidates must pass through `dirty-data.txt`, agent review, and the approved merge process.
+Write only inline SVG XML in ordinary `Joe:` answers, without Markdown fences or extra commentary. In the two correction blocks only, allow one brief apology before the corrected SVG. Use basic circles, ellipses, lines, paths, and simple text only when needed. Candidates must pass through `dirty-data.txt`, agent review, and the approved merge process.

@@ -17,6 +17,7 @@ import time
 import math
 import signal
 import traceback
+from console_progress import TrainingConsole
 
 sys.path.insert(0, os.path.dirname(__file__))
 from tokenizer import Tokenizer
@@ -144,6 +145,7 @@ def train(steps=5000, lr=3e-4, seq_len=128, batch_size=8,
     start = time.time()
     last_log_time = start
     last_log_step = 0
+    console = TrainingConsole()
     
     # Setup training log
     cmd = " ".join(sys.argv)
@@ -215,6 +217,7 @@ def train(steps=5000, lr=3e-4, seq_len=128, batch_size=8,
             model.step(eff_lr)
 
             losses.append(batch_loss)
+            console.update(step, steps, loss=float(batch_loss), lr=eff_lr)
 
             if step % log_every == 0:
                 avg = np.mean(losses[-log_every:])
@@ -223,13 +226,14 @@ def train(steps=5000, lr=3e-4, seq_len=128, batch_size=8,
                 last_log_time = now
                 last_log_step = step
                 print(f"step {step:5d}/{steps} | loss {avg:.4f} | lr {eff_lr:.2e} | {sps:.2f} steps/s")
+                console.update(step, steps, loss=float(avg), lr=eff_lr, steps_per_sec=sps)
 
                 with open(log_path, "a") as lf:
                     lf.write(f"{step},{avg:.4f},{eff_lr:.2e},{sps:.2f},{time.time()}\n")
 
             if sample_every and step % sample_every == 0:
                 sample = model.generate(tok, "\n", max_new=80, temperature=0.8)
-                print(f"  Sample: {repr(sample[:100])}\n")
+                console.print_sample(step, sample)
 
             if push_every and step % push_every == 0:
                 model.save(os.path.join(OUT_DIR, "model.npz"))

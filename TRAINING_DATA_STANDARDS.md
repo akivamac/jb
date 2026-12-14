@@ -10,6 +10,7 @@
 - Ask for missing specifications such as format, audience, tone, length, or intended use when they significantly affect the result.
 - Append no more than 300 complete pairs at once. Split larger requests across append blocks; for example, 950 pairs is four appends of about 300, 300, 300, and 50 pairs.
 - Do not include blank lines in candidate content. Put each training line directly on the next newline; a blank line ends the response.
+- Keep formatting and markup syntactically complete in all candidate content except explicitly marked `prev:` context used to teach a correction. Unclosed Markdown fences, emphasis/code delimiters, links, or SVG/XML tags may appear only in such `prev:` context. Never put them in `User:` questions or `train:` targets; the `train:` response must close or correct the construct, and all other syntax must be complete.
 - Keep ordinary questions at about 5 lines or fewer and answers at about 11 lines or fewer. Use up to 15 lines only for genuinely long answers.
 - Keep multi-turn responses shorter than ordinary responses. A multi-turn block contains at most 4 pairs, and every turn is counted as one pair for quantity purposes.
 - For a requested 110-pair dataset, aim for about half the pairs to come from multi-turn turns and half from one-turn pairs.

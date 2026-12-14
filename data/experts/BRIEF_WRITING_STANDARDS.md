@@ -39,6 +39,11 @@ After the first line, use concise headings to specify:
   in multi-turn examples.
 - **Blank lines:** Explicitly prohibit blank lines. Only newline separators
   belong between corpus lines; a blank line ends the response.
+- **Well-formed markup:** Require all formatting and markup to be complete in
+  `User:` questions and `train:` targets. Permit intentionally unclosed
+  syntax only in explicitly marked `prev:` context when teaching a correction;
+  require the `train:` response to close or correct it. No other candidate
+  content may contain unclosed Markdown fences, delimiters, links, or tags.
 - **Multi-turn coverage:** If about half of a dataset should be multi-turn,
   state that target and limit each multi-turn block to 4 pairs/turns.
 - **Context-only examples:** When prior dialogue is useful, use standalone
@@ -62,6 +67,12 @@ After the first line, use concise headings to specify:
 
 - Keep each brief focused on one expert and a coherent subject. Put it in
   `data/experts/<expert>/training_briefs/`.
+- Before using a new or materially revised brief to create candidates, have an
+  agent review the brief for expert fit, scope, counts, format, safety and
+  factual constraints, and conflicts with these standards. Fix confirmed
+  errors or ambiguities and recheck the brief before generating candidates.
+- This brief review is separate from, and does not replace, the required agent
+  review of cleaned candidate data.
 - Ask for original, useful examples that fit that expert. Do not request
   repetitive paraphrases just to reach a count.
 - For visual or structured outputs such as SVG, explicitly say what the

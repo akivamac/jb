@@ -15,4 +15,4 @@ Make every SVG syntactically valid, self-contained, and recognizably horse-relat
 ## Constraints
 Include exactly two two-pair multi-turn correction blocks using the context-only format: place the previous flawed SVG and relevant user feedback under `prev:`, then put the correction, brief apology, and valid replacement SVG under `train:`. Only the two `User:`/`Joe:` turns under `train:` count toward 110; content under `prev:` is context, not a counted pair. Put both markers on standalone lines and use no blank lines within either block.
 
-Return only inline SVG XML in `Joe:` answers, without Markdown fences or extra candidate text. Prefer ellipses, circles, lines, paths, polygons, and sparse text labels. Candidates must go through `dirty-data.txt`, review, and the approved merge process.
+Return only inline SVG XML in ordinary `Joe:` answers, without Markdown fences or extra candidate text. In the two correction blocks only, allow one brief apology before the corrected SVG. Prefer ellipses, circles, lines, paths, polygons, and sparse text labels. Candidates must go through `dirty-data.txt`, review, and the approved merge process.

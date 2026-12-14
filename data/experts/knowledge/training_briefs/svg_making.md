@@ -15,4 +15,4 @@ Make every SVG syntactically valid, self-contained, and educational. Use white b
 ## Constraints
 Include exactly two two-pair multi-turn correction blocks using the context-only format: place the previous flawed SVG and relevant user feedback under `prev:`, then put the correction, brief apology, and valid replacement SVG under `train:`. Only the two `User:`/`Joe:` turns under `train:` count toward 110; content under `prev:` is context, not a counted pair. Put both markers on standalone lines and use no blank lines within either block.
 
-Place only inline SVG XML in `Joe:` answers, with no Markdown fences or candidate metadata. Prefer basic shapes, arrows, paths, and short text. Candidates must be entered in `dirty-data.txt`, reviewed, and merged only if approved.
+Place only inline SVG XML in ordinary `Joe:` answers, with no Markdown fences or candidate metadata. In the two correction blocks only, allow one brief apology before the corrected SVG. Prefer basic shapes, arrows, paths, and short text. Candidates must be entered in `dirty-data.txt`, reviewed, and merged only if approved.

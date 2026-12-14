@@ -33,6 +33,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from tokenizer import Tokenizer
 from console_watch import mom_on_console
 from corpus import encode_training_data
+from console_progress import TrainingConsole
 
 BACKEND = 'mlx'
 
@@ -324,6 +325,7 @@ def train_expert(name, steps=2000, lr=3e-4, seq_len=128, batch_size=8,
     start = time.time()
     last_log_time = start
     last_log_step = 0
+    console = TrainingConsole()
 
     cmd = " ".join(sys.argv)
     log_path = os.path.join(expert_dir, "training.log")
@@ -453,6 +455,8 @@ def train_expert(name, steps=2000, lr=3e-4, seq_len=128, batch_size=8,
             model.step(eff_lr)
             losses.append(batch_loss)
 
+            console.update(step, steps, loss=float(batch_loss), lr=eff_lr)
+
             stop_window.append(float(batch_loss))
             if len(stop_window) > 40:
                 stop_window.pop(0)
@@ -491,6 +495,7 @@ def train_expert(name, steps=2000, lr=3e-4, seq_len=128, batch_size=8,
                 last_log_time = now
                 last_log_step = step
                 print(f"  step {step:5d}/{steps} | loss {avg:.4f} | lr {eff_lr:.2e} | {sps:.2f} steps/s")
+                console.update(step, steps, loss=float(avg), lr=eff_lr, steps_per_sec=sps)
 
                 with open(log_path, "a") as lf:
                     fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
@@ -500,7 +505,7 @@ def train_expert(name, steps=2000, lr=3e-4, seq_len=128, batch_size=8,
 
             if sample_every and step % sample_every == 0:
                 sample = model.generate_fast(tok, "\n", max_new=20, temperature=0.8)
-                print(f"  Sample: {repr(sample[:100])}\n")
+                console.print_sample(step, sample)
                 with open(log_path, "a") as lf:
                     fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
                     lf.write(f"# [{time.strftime('%Y-%m-%d %H:%M:%S')}] SAMPLE step {step}:\n")
