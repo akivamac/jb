@@ -8209,3 +8209,19 @@ AttributeError: 'array' object has no attribute 'copy'
 # User:
 # [2026-12-14 15:26:29] SAVE FAILED: argument must be an int, or have a fileno() method.
 # [2026-12-14 15:26:29] FINISH at step 10
+# [2026-12-14 15:27:33] RESUME: training/train_expert.py --name greeting --resume --steps 10 --log 5 --sample 5 --backend numpy --push 0
+# [2026-12-14 15:27:33] CONVERSATIONS: 2836 blocks, window=4
+5,0.0060,1.00e-04,0.01,1797262516.6206613
+# [2026-12-14 15:35:16] SAMPLE step 5:
+# 
+# 
+# User: hey you
+# 
+# Joe: Hey you! Talking
+10,0.0057,1.00e-04,0.01,1797262955.9564953
+# [2026-12-14 15:42:36] SAMPLE step 10:
+# 
+# Joe: Hi friend! What is going on?
+# 
+# [2026-12-14 15:42:37] SAVE FAILED: argument must be an int, or have a fileno() method.
+# [2026-12-14 15:42:37] FINISH at step 10
