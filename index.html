@@ -50,7 +50,22 @@
       padding: 16px 12px;
       border-bottom: 1px solid var(--border);
     }
-    .logo { font-size: 1rem; font-weight: bold; }
+    .logo {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 1rem;
+      font-weight: bold;
+    }
+    .site-logo {
+      display: inline-block;
+      margin: 0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.52rem;
+      line-height: 0.82;
+      white-space: pre;
+      font-weight: normal;
+    }
 
     #sidebar-footer {
       padding: 12px;
@@ -158,6 +173,16 @@
     }
 
     /* Typing indicator */
+    .thinking-mark {
+      display: inline-block;
+      min-width: 62px;
+      height: 32px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.58rem;
+      line-height: 0.82;
+      white-space: pre;
+      color: var(--text-muted);
+    }
     .typing-dots span {
       display: inline-block;
       width: 6px; height: 6px;
@@ -339,7 +364,13 @@
 
 <aside id="sidebar">
   <div id="sidebar-header">
-    <span class="logo">🧠 Joe Brain</span>
+    <span class="logo">
+      <pre class="site-logo">   •°•
+√ :: ::———————
+   •.•
+</pre>
+      <span>Joe Brain</span>
+    </span>
   </div>
 
   <div id="settings-panel">
@@ -369,7 +400,10 @@
 
   <div id="messages">
     <div id="welcome">
-      <h2>🧠 Joe Brain</h2>
+      <h2><pre class="site-logo">   •°•
+√ :: ::———————
+   •.•
+</pre> Joe Brain</h2>
       <p>A tiny neural network trained from scratch. Still learning — be patient with it!</p>
       <p style="font-size:0.7rem;color:#aaa">v13</p>
     </div>
@@ -470,7 +504,7 @@
       const answerText = lines.slice(1).join('\n').trim();
       
       const routedLabel = routedTo ? ` · ${routedTo}` : '';
-      div.innerHTML = `<div class="msg-label">🧠 Joe${routedLabel}</div>
+      div.innerHTML = `<div class="msg-label">Joe${routedLabel}</div>
                        <div class="answer-bubble bubble"></div>
                        <div class="reasoning-section" style="display:none; margin-top:8px;">
                          <div class="reasoning-bubble bubble" style="background:#fffde7; border:1px solid #ffeb3b;"></div>
@@ -504,7 +538,7 @@
 
     } else {
       const routedLabel = routedTo ? ` · ${routedTo}` : '';
-      div.innerHTML = `<div class="msg-label">${role === 'user' ? 'You' : '🧠 Joe' + routedLabel}</div>
+      div.innerHTML = `<div class="msg-label">${role === 'user' ? 'You' : 'Joe' + routedLabel}</div>
                        <div class="bubble"></div>`;
       const bubbleEl = div.querySelector('.bubble');
       bubbleEl.innerHTML = JoeMarkdown.render(text);
@@ -536,10 +570,35 @@
     const div = document.createElement('div');
     div.className = 'msg joe';
     div.id = 'typing-indicator';
-    div.innerHTML = `<div class="msg-label">🧠 Joe</div>
-                     <div class="bubble"><div class="typing-dots">
-                       <span></span><span></span><span></span>
-                     </div></div>`;
+    div.innerHTML = `<div class="msg-label">Joe</div>
+                     <div class="bubble"><pre class="thinking-mark" aria-label="Joe is thinking"></pre></div>`;
+    const mark = div.querySelector('.thinking-mark');
+    const thinkingFrames = [
+      `   .:.
+√ :::::———————┐
+   .:.        │
+              ├———————
+   .:.        │
+√ :::::———————┘
+  .°:°.`,
+      `   •°•
+√ :: ::———————
+   •.•
+`,
+      `   .:.
+√ :::::———————┐
+   .:.        │
+              ├———————
+   .:.        │
+√ :::::———————┘
+  .°:°.`,
+    ];
+    let frame = 0;
+    mark.textContent = thinkingFrames[frame];
+    div.thinkingTimer = setInterval(() => {
+      frame = (frame + 1) % thinkingFrames.length;
+      mark.textContent = thinkingFrames[frame];
+    }, 650);
     messages.appendChild(div);
     messages.scrollTop = messages.scrollHeight;
     return div;
@@ -570,6 +629,7 @@
     let routedTo = null;
     const bubble = document.createElement('div');
     bubble.className = 'bubble';
+    if (typing.thinkingTimer) clearInterval(typing.thinkingTimer);
     typing.querySelector('.bubble').replaceWith(bubble);
 
     if (history.length >= 2) {
@@ -631,7 +691,7 @@
         const label = typing.querySelector('.msg-label');
         if (label) {
           const routedStr = routedTo.join(', ');
-          label.textContent = `🧠 Joe · ${routedStr}`;
+          label.textContent = `Joe · ${routedStr}`;
         }
       }
 

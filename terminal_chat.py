@@ -10,7 +10,10 @@ The server must already be running (python3 server.py).
 
 import json
 import sys
-import requests
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+from training_cli import render_markdown_terminal
 
 SERVER = "http://localhost:9090"
 
@@ -27,39 +30,47 @@ def send_message(msg, history):
         "top_k": 7,
     }
 
+    request = Request(
+        f"{SERVER}/chat",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    chunks = []
     try:
-        resp = requests.post(f"{SERVER}/chat", json=payload, stream=True, timeout=60)
-        resp.raise_for_status()
-    except Exception as e:
+        with urlopen(request, timeout=60) as response:
+            for raw_line in response:
+                line = raw_line.decode("utf-8", errors="replace").strip()
+                if not line.startswith("data:"):
+                    continue
+                try:
+                    data = json.loads(line[5:].strip())
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(data, dict):
+                    continue
+                if data.get("error"):
+                    print(f"\n⚠️  Error from server: {data['error']}\n")
+                    return ""
+                if "char" in data:
+                    chunks.append(data["char"])
+                elif data.get("done"):
+                    chunks = [data.get("reply", "".join(chunks))]
+                    break
+    except (HTTPError, URLError, TimeoutError, OSError) as e:
         print(f"\n⚠️  Error communicating with server: {e}\n")
         return ""
 
-    reply = ""
-    for line in resp.iter_lines():
-        if not line:
-            continue
-        try:
-            # Each line is like: b'data: {"char":"H"}'
-            data = json.loads(line.decode().removeprefix("data: "))
-        except Exception:
-            continue
-
-        if "char" in data:
-            ch = data["char"]
-            print(ch, end="", flush=True)
-            reply += ch
-        elif data.get("done"):
-            # Final event with full reply
-            reply = data.get("reply", reply).strip()
-            break
-
-    print()  # newline after the streamed reply
-    print ()
-    return reply.strip()
+    reply = "".join(chunks).strip()
+    print("\nJoe:")
+    print(render_markdown_terminal(reply))
+    print()
+    return reply
 
 def main():
     print()
-    print("🧠  Welcome to Joe Brain (terminal client)")
+    print("   •°•")
+    print("√ :: ::———————  Joe Brain")
+    print("   •.•")
     print()
     print("Type your message and press Enter.  Type 'quit' or Ctrl‑C to exit.\n")
 
@@ -84,7 +95,11 @@ def main():
             print("\nGoodbye!")
             break
 
-        reply = send_message(msg, history)
+        try:
+            reply = send_message(msg, history)
+        except KeyboardInterrupt:
+            print("\n\nGoodbye!")
+            break
         if reply:
             history.append(["user", msg])
             history.append(["joe", reply])

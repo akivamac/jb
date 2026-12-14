@@ -7,7 +7,6 @@ import json
 import math
 import os
 import sys
-import textwrap
 import time
 import re
 from urllib.error import HTTPError, URLError
@@ -27,10 +26,39 @@ class ApiError(Exception):
 
 
 def render_markdown_terminal(markdown):
-    """Convert supported Markdown to readable terminal text without raw markers."""
+    """Render supported Markdown with terminal styles and no raw markers."""
     lines = str(markdown if markdown is not None else "").splitlines()
     out = []
     i = 0
+
+    def clean(text):
+        return "".join(
+            char for char in text if ord(char) >= 32 and not 127 <= ord(char) < 160
+        ).replace("\t", "    ")
+
+    def inline(text):
+        text = clean(text)
+        code = []
+
+        def save_code(match):
+            code.append("\033[36m" + match.group(1) + "\033[0m")
+            return f"\x00CODE{len(code) - 1}\x00"
+
+        text = re.sub(r'`([^`]+)`', save_code, text)
+        text = re.sub(
+            r'\*\*([^*]+)\*\*|__([^_]+)__',
+            lambda match: "\033[1m" + (match.group(1) or match.group(2)) + "\033[0m",
+            text,
+        )
+        text = re.sub(
+            r'\*([^*]+)\*|_([^_]+)_',
+            lambda match: "\033[3m" + (match.group(1) or match.group(2)) + "\033[0m",
+            text,
+        )
+        for index, value in enumerate(code):
+            text = text.replace(f"\x00CODE{index}\x00", value)
+        return text
+
     while i < len(lines):
         match = re.match(r'^(`{3,}|~{3,})(.*)$', lines[i].strip())
         if match:
@@ -43,14 +71,15 @@ def render_markdown_terminal(markdown):
             if i < len(lines):
                 i += 1
             label = ("[" + language + "]") if language else "[code]"
+            label = "\033[1;36m" + label + "\033[0m"
             out.append(label)
-            out.extend("    " + line for line in code)
+            out.extend("    \033[2;37m" + clean(line) + "\033[0m" for line in code)
             continue
 
-        line = lines[i]
+        line = clean(lines[i])
         heading = re.match(r'^#{1,6}\s+(.+)$', line)
         if heading:
-            line = heading.group(1)
+            line = "\033[1;36m" + inline(heading.group(1)) + "\033[0m"
             out.append(line)
             i += 1
             continue
@@ -63,12 +92,75 @@ def render_markdown_terminal(markdown):
             if ordered:
                 line = "  " + ordered.group(2)
 
-        line = re.sub(r'\*\*([^*]+)\*\*|__([^_]+)__', lambda m: m.group(1) or m.group(2), line)
-        line = re.sub(r'\*([^*]+)\*|_([^_]+)_', lambda m: m.group(1) or m.group(2), line)
-        line = re.sub(r'`([^`]+)`', r'\1', line)
-        out.append(line)
+        out.append(inline(line))
         i += 1
     return "\n".join(out)
+
+
+def wrap_styled_terminal_line(line, width):
+    """Split ANSI-styled text into width-limited segments with curses attributes."""
+    rows = [[]]
+    column = 0
+    bold = italic = dim = False
+    color = False
+    ansi = re.compile(r'\033\[([0-9;]*)m')
+
+    def current_attr():
+        attr = curses.A_NORMAL
+        if bold:
+            attr |= curses.A_BOLD
+        if italic:
+            attr |= curses.A_UNDERLINE
+        if dim:
+            attr |= curses.A_DIM
+        if color:
+            try:
+                attr |= curses.color_pair(6)
+            except curses.error:
+                pass
+        return attr
+
+    def append(text, attr):
+        if rows[-1] and rows[-1][-1][1] == attr:
+            previous, _previous_attr = rows[-1][-1]
+            rows[-1][-1] = (previous + text, attr)
+        else:
+            rows[-1].append((text, attr))
+
+    position = 0
+    for match in ansi.finditer(line):
+        text = line[position:match.start()]
+        for char in text:
+            if ord(char) < 32 and char != "\t":
+                continue
+            if column >= width:
+                rows.append([])
+                column = 0
+            append(char, current_attr())
+            column += 1
+        codes = [int(code) for code in match.group(1).split(";") if code]
+        if not codes or 0 in codes:
+            bold = italic = dim = color = False
+        for code in codes:
+            if code == 1:
+                bold = True
+            elif code == 2:
+                dim = True
+            elif code == 3:
+                italic = True
+            elif code == 36 or code == 37:
+                color = True
+        position = match.end()
+
+    for char in line[position:]:
+        if ord(char) < 32 and char != "\t":
+            continue
+        if column >= width:
+            rows.append([])
+            column = 0
+        append(char, current_attr())
+        column += 1
+    return rows
 
 
 class Api:
@@ -446,14 +538,17 @@ class TrainingUI:
         height, width = self.screen.getmaxyx()
         wrapped = []
         for line in content.splitlines() or [""]:
-            wrapped.extend(textwrap.wrap(line, max(10, width - 4)) or [""])
+            wrapped.extend(wrap_styled_terminal_line(line, max(10, width - 4)))
         start = 0
         while True:
             self.screen.erase()
             self.safe_add(0, 0, self.fit(title, width - 1), curses.color_pair(2) | curses.A_BOLD)
             visible = max(1, height - 3)
-            for i, line in enumerate(wrapped[start:start + visible], 1):
-                self.safe_add(i, 2, line)
+            for i, segments in enumerate(wrapped[start:start + visible], 1):
+                x = 2
+                for text, attr in segments:
+                    self.safe_add(i, x, text, attr)
+                    x += len(text)
             self.safe_add(height - 1, 1, "↑/↓ scroll  Enter/Q return", curses.A_DIM)
             self.screen.refresh()
             key = self.screen.getch()
