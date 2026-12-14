@@ -385,6 +385,7 @@ def train_expert(name, steps=2000, lr=3e-4, seq_len=128, batch_size=8,
     ema_loss = None
     mom_away_checks = 0
     last_mom_check = 0.0
+    checkpoint_saved = False
     console.start()
     try:
         for step in range(1, steps + 1):
@@ -533,6 +534,7 @@ def train_expert(name, steps=2000, lr=3e-4, seq_len=128, batch_size=8,
     finally:
         try:
             model.save(model_path)
+            checkpoint_saved = True
         except Exception as e:
             try:
                 with open(log_path, "a") as lf:
@@ -545,7 +547,7 @@ def train_expert(name, steps=2000, lr=3e-4, seq_len=128, batch_size=8,
             with open(log_path, "a") as lf:
                 tail = f" (NaN steps: {nan_steps})" if nan_steps else ""
                 lf.write(f"# [{time.strftime('%Y-%m-%d %H:%M:%S')}] FINISH at step {step}{tail}\n")
-        if completed:
+        if completed and push_every and checkpoint_saved:
             git_push(name, step)
         console.finish()
 

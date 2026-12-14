@@ -380,8 +380,8 @@ class JoeBrain:
             for k, v in self.v.items():
                 arrays[f'v_{k}'] = v
             np.savez_compressed(tmp, **arrays)
-            os.fsync(tmp)
-            os.fsync(os.path.dirname(tmp))
+            with open(tmp, 'rb') as checkpoint_file:
+                os.fsync(checkpoint_file.fileno())
             # verify every entry (CRC) before exposing the file
             import zipfile
             z = zipfile.ZipFile(tmp)
@@ -390,6 +390,13 @@ class JoeBrain:
             if bad is not None:
                 os.remove(tmp)
                 raise IOError(f"checkpoint write failed verification at {bad}; temp removed")
+            os.replace(tmp, path)
+            directory = os.path.dirname(os.path.abspath(path))
+            dir_fd = os.open(directory, os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
         else:
             data = {k: v.tolist() for k, v in self.p.items()}
             data['__config__'] = {
@@ -406,7 +413,7 @@ class JoeBrain:
             }
             with open(tmp, 'w') as f:
                 json.dump(data, f)
-        os.replace(tmp, path)
+            os.replace(tmp, path)
         print(f"Model saved to {path}")
 
     def prefill(self, idx):
