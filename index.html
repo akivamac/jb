@@ -200,10 +200,12 @@
       color: white;
       border: none;
       border-radius: var(--radius);
-      width: 40px; height: 40px;
+      width: 44px; height: 44px;
+      min-width: 44px;
       font-size: 1.1rem;
       cursor: pointer;
       flex-shrink: 0;
+      touch-action: manipulation;
     }
      #send-btn:hover:not(:disabled) { background: var(--accent-light); }
 
@@ -216,8 +218,48 @@
       font-size: 0.85rem;
       cursor: pointer;
       flex-shrink: 0;
+      min-width: 0;
     }
     #expert-select:focus { border-color: var(--accent); outline: none; }
+
+    @media (max-width: 640px) {
+      #sidebar {
+        position: fixed;
+        z-index: 10;
+        inset: 0 auto 0 0;
+        height: 100dvh;
+        box-shadow: 4px 0 16px rgba(0, 0, 0, 0.15);
+      }
+
+      #main { min-height: 0; width: 100%; }
+      #topbar { padding: 10px 12px; }
+      #messages { min-height: 0; padding: 12px; gap: 10px; }
+      .msg { max-width: 94%; }
+
+      #input-area {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 44px 44px 44px;
+        grid-template-areas:
+          "expert expert expert expert"
+          "input mic speak send";
+        gap: 8px;
+        padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
+      }
+
+      #expert-select { grid-area: expert; width: 100%; }
+      #user-input {
+        grid-area: input;
+        width: 100%;
+        min-width: 0;
+        min-height: 44px;
+        max-height: 112px;
+        padding: 11px 12px;
+        font-size: 16px;
+      }
+      #mic-btn { grid-area: mic; }
+      #speak-btn { grid-area: speak; }
+      #send-btn { grid-area: send; }
+    }
 
     .speak-btn {
       background: none;
@@ -237,12 +279,14 @@
       background: none;
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      width: 40px; height: 40px;
+      width: 44px; height: 44px;
+      min-width: 44px;
       font-size: 1.1rem;
       cursor: pointer;
       flex-shrink: 0;
       color: var(--text-muted);
       position: relative;
+      touch-action: manipulation;
     }
     .voice-btn:hover { background: var(--user-bubble); color: var(--text); }
     .voice-btn.active {
@@ -319,7 +363,7 @@
      <button id="mic-btn" class="voice-btn" title="Always listening (speech to text)">🎤</button>
      <button id="speak-btn" class="voice-btn" title="Auto-speak Joe's replies">🔊</button>
      <textarea id="user-input" placeholder="Type something..." rows="1" disabled></textarea>
-     <button id="send-btn" disabled>➤</button>
+     <button id="send-btn" type="button" aria-label="Send message" disabled>➤</button>
    </div>
 </main>
 
@@ -380,7 +424,7 @@
   input.addEventListener('keydown', e => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
   });
-  sendBtn.addEventListener('click', send);
+  sendBtn.addEventListener('click', () => send());
 
   // ── Chat ──────────────────────────────────────────────────────────────────
 
