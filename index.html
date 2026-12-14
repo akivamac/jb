@@ -229,10 +229,27 @@
         inset: 0 auto 0 0;
         height: 100dvh;
         box-shadow: 4px 0 16px rgba(0, 0, 0, 0.15);
+        margin-left: 0;
+        transform: translateX(0);
+        transition: transform 0.2s;
       }
+      #sidebar.hidden { margin-left: 0; transform: translateX(-100%); }
 
       #main { min-height: 0; width: 100%; }
-      #topbar { padding: 10px 12px; }
+      #topbar { padding: 10px 12px 10px 56px; }
+      #sidebar-toggle {
+        position: fixed;
+        z-index: 12;
+        top: 8px;
+        left: 8px;
+        width: 40px;
+        height: 40px;
+        border-radius: 8px;
+        background: var(--surface);
+        box-shadow: 0 1px 5px rgba(0, 0, 0, 0.18);
+        touch-action: manipulation;
+      }
+      #sidebar-header { padding-left: 56px; }
       #messages { min-height: 0; padding: 12px; gap: 10px; }
       .msg { max-width: 94%; }
 
@@ -386,8 +403,15 @@
   const topkVal    = $('topk-val');
 
   // Sidebar toggle
+  const sidebar = $('sidebar');
+  const mobileLayout = window.matchMedia('(max-width: 640px)');
+  const syncSidebar = () => {
+    sidebar.classList.toggle('hidden', mobileLayout.matches);
+  };
+  syncSidebar();
+  mobileLayout.addEventListener('change', syncSidebar);
   $('sidebar-toggle').addEventListener('click', () => {
-    $('sidebar').classList.toggle('hidden');
+    sidebar.classList.toggle('hidden');
   });
 
    // Sliders
