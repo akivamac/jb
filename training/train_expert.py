@@ -385,6 +385,7 @@ def train_expert(name, steps=2000, lr=3e-4, seq_len=128, batch_size=8,
     ema_loss = None
     mom_away_checks = 0
     last_mom_check = 0.0
+    console.start()
     try:
         for step in range(1, steps + 1):
             if should_stop[0]:
@@ -546,6 +547,7 @@ def train_expert(name, steps=2000, lr=3e-4, seq_len=128, batch_size=8,
                 lf.write(f"# [{time.strftime('%Y-%m-%d %H:%M:%S')}] FINISH at step {step}{tail}\n")
         if completed:
             git_push(name, step)
+        console.finish()
 
     elapsed = time.time() - start
     print(f"\nDone. Expert '{name}' saved to {model_path}")

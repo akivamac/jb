@@ -12,6 +12,36 @@ class TrainingConsole:
             os.environ.get("TERM") != "dumb"
         )
         self.last_detail = ""
+        self._rows = None
+
+    def _terminal_size(self):
+        try:
+            size = shutil.get_terminal_size()
+            return max(20, size.columns), max(3, size.lines)
+        except (AttributeError, OSError):
+            return 80, 24
+
+    def _prepare_terminal(self):
+        _width, rows = self._terminal_size()
+        if rows != self._rows:
+            self.stream.write(f"\033[1;{rows - 2}r\033[{rows - 2};1H")
+            self.stream.flush()
+            self._rows = rows
+        return rows
+
+    def start(self):
+        if self.enabled:
+            self._prepare_terminal()
+
+    def finish(self):
+        if self.enabled and self._rows is not None:
+            rows = self._rows
+            self.stream.write(
+                f"\033[r\033[{rows - 1};1H\033[2K"
+                f"\033[{rows};1H\033[2K\033[{rows - 2};1H"
+            )
+            self.stream.flush()
+            self._rows = None
 
     def format_sample(self, step, text):
         lines = [line.strip() for line in text.splitlines() if line.strip()]
@@ -39,12 +69,6 @@ class TrainingConsole:
         block = self.format_sample(step, text)
         print(block, file=self.stream, flush=True)
 
-    def _terminal_width(self):
-        try:
-            return max(20, shutil.get_terminal_size().columns)
-        except (AttributeError, OSError):
-            return 80
-
     def update(self, step, total, loss=None, lr=None, steps_per_sec=None):
         pct = max(0.0, min(100.0, (step / total) * 100.0)) if total else 0.0
         details = []
@@ -60,16 +84,17 @@ class TrainingConsole:
         if not self.enabled:
             return
 
-        width = self._terminal_width()
+        width, _ = self._terminal_size()
         left = f"{step}/{total}"
         right = f"{pct:.0f}%"
         prefix = left + " "
         suffix = " " + right
-        bar_width = max(8, width - len(prefix) - len(suffix))
+        bar_width = max(4, width - len(prefix) - len(suffix) - 2)
         filled = int(round((pct / 100.0) * bar_width))
         bar = "[" + ("█" * filled) + ("░" * (bar_width - filled)) + "]"
 
-        rows = max(2, shutil.get_terminal_size().lines)
+        rows = self._prepare_terminal()
+        detail = detail[:width]
         print(
             f"\033[s\033[{rows - 1};1H"
             f"\033[2K{prefix}{bar}{suffix}"
