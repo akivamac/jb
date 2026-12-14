@@ -9,6 +9,7 @@ import os
 import sys
 import textwrap
 import time
+import re
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -23,6 +24,51 @@ PRESETS = {
 
 class ApiError(Exception):
     pass
+
+
+def render_markdown_terminal(markdown):
+    """Convert supported Markdown to readable terminal text without raw markers."""
+    lines = str(markdown if markdown is not None else "").splitlines()
+    out = []
+    i = 0
+    while i < len(lines):
+        match = re.match(r'^(`{3,}|~{3,})(.*)$', lines[i].strip())
+        if match:
+            language = match.group(2).strip()
+            i += 1
+            code = []
+            while i < len(lines) and not re.match(r'^(`{3,}|~{3,})\s*$', lines[i].strip()):
+                code.append(lines[i])
+                i += 1
+            if i < len(lines):
+                i += 1
+            label = ("[" + language + "]") if language else "[code]"
+            out.append(label)
+            out.extend("    " + line for line in code)
+            continue
+
+        line = lines[i]
+        heading = re.match(r'^#{1,6}\s+(.+)$', line)
+        if heading:
+            line = heading.group(1)
+            out.append(line)
+            i += 1
+            continue
+
+        bullet = re.match(r'^(\s*)[-*+]\s+(.+)$', line)
+        if bullet:
+            line = "  • " + bullet.group(2)
+        else:
+            ordered = re.match(r'^(\s*)\d+\.\s+(.+)$', line)
+            if ordered:
+                line = "  " + ordered.group(2)
+
+        line = re.sub(r'\*\*([^*]+)\*\*|__([^_]+)__', lambda m: m.group(1) or m.group(2), line)
+        line = re.sub(r'\*([^*]+)\*|_([^_]+)_', lambda m: m.group(1) or m.group(2), line)
+        line = re.sub(r'`([^`]+)`', r'\1', line)
+        out.append(line)
+        i += 1
+    return "\n".join(out)
 
 
 class Api:
@@ -451,7 +497,9 @@ class TrainingUI:
                     chunks = []
                     self.api.post("/api/test", {"expert": expert["name"], "msg": question},
                                   on_event=lambda event: chunks.append(event.get("char", "")))
-                    self.show_text(f"{expert['name']} test chat", "You: " + question + "\n\nJoe: " + "".join(chunks))
+                    answer = "".join(chunks)
+                    terminal_content = "You: " + question + "\n\nJoe:\n" + render_markdown_terminal(answer)
+                    self.show_text(f"{expert['name']} test chat", terminal_content)
             elif action == "suite":
                 events = []
                 path = "/api/test-stream?" + urlencode({"name": expert["name"]})

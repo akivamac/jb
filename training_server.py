@@ -1572,6 +1572,26 @@ class TrainingHandler(BaseHTTPRequestHandler):
         if path == '' or path == '/':
             path = 'index.html'
 
+        if path == 'js/markdown.js':
+            filepath = os.path.realpath(os.path.join(BASE, 'js', 'markdown.js'))
+            if not filepath.startswith(os.path.realpath(os.path.join(BASE, 'js')) + os.sep):
+                self.send_response(403)
+                self.end_headers()
+                return
+            try:
+                with open(filepath, 'rb') as f:
+                    data = f.read()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/javascript')
+                self.send_header('Content-Length', len(data))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            except OSError:
+                self.send_response(404)
+                self.end_headers()
+                return
+
         try:
             filepath = os.path.realpath(os.path.join(TRAINING_UI, path))
             if not filepath.startswith(os.path.realpath(TRAINING_UI)):

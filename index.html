@@ -133,6 +133,13 @@
       white-space: pre-wrap;
       word-break: break-word;
     }
+    .bubble h1, .bubble h2, .bubble h3, .bubble h4,
+    .bubble h5, .bubble h6 { margin: 0.4em 0 0.25em; line-height: 1.25; }
+    .bubble p { margin: 0.35em 0; }
+    .bubble ul, .bubble ol { margin: 0.35em 0 0.35em 1.25em; padding-left: 0.5em; }
+    .bubble code { padding: 0.1em 0.28em; border-radius: 4px; background: rgba(127,127,127,.18); }
+    .bubble pre { margin: 0.5em 0; padding: 10px 12px; overflow-x: auto; border-radius: 6px; background: #111827; color: #f8fafc; white-space: pre; }
+    .bubble pre code { padding: 0; background: transparent; }
     .msg.user .bubble {
       background: var(--user-bubble);
       border-bottom-right-radius: 4px;
@@ -316,6 +323,7 @@
    </div>
 </main>
 
+<script src="/js/markdown.js"></script>
 <script>
   const $ = id => document.getElementById(id);
 
@@ -401,7 +409,7 @@
                        </div>
                        <button class="toggle-reasoning" style="margin-top:6px; padding:4px 8px; font-size:0.75rem; background:#ffeb3b; border:none; border-radius:4px; cursor:pointer;">Show Reasoning</button>`;
       
-      div.querySelector('.answer-bubble').textContent = answerText || text;
+      div.querySelector('.answer-bubble').innerHTML = JoeMarkdown.render(answerText || text);
       div.querySelector('.reasoning-bubble').textContent = reasoningLine;
       
       const toggleBtn = div.querySelector('.toggle-reasoning');
@@ -431,7 +439,7 @@
       div.innerHTML = `<div class="msg-label">${role === 'user' ? 'You' : '🧠 Joe' + routedLabel}</div>
                        <div class="bubble"></div>`;
       const bubbleEl = div.querySelector('.bubble');
-      bubbleEl.textContent = text;
+      bubbleEl.innerHTML = JoeMarkdown.render(text);
       if (role === 'joe' && window.speechSynthesis) {
         const speakBtn = document.createElement('button');
         speakBtn.className = 'speak-btn';
@@ -540,7 +548,7 @@
             routedTo = data.routed_to;
           } else if (data.char !== undefined) {
             reply += data.char;
-            bubble.textContent = reply || '...';
+            bubble.innerHTML = JoeMarkdown.render(reply, {streaming: true});
             messages.scrollTop = messages.scrollHeight;
             streamTTSChar(data.char);
           }
@@ -548,7 +556,7 @@
       }
 
       if (!reply) bubble.textContent = '...';
-      else bubble.textContent = reply;
+      else bubble.innerHTML = JoeMarkdown.render(reply);
 
       // Update label with routing info
       if (routedTo && routedTo.length > 0) {

@@ -539,6 +539,13 @@ body {
 }
 
 .test-chat-response .placeholder { color: var(--text-dim); }
+.test-chat-response h1, .test-chat-response h2, .test-chat-response h3,
+.test-chat-response h4, .test-chat-response h5, .test-chat-response h6 { margin: 0.4em 0 0.25em; line-height: 1.25; }
+.test-chat-response p { margin: 0.35em 0; }
+.test-chat-response ul, .test-chat-response ol { margin: 0.35em 0 0.35em 1.25em; padding-left: 0.5em; }
+.test-chat-response code { padding: 0.1em 0.28em; border-radius: 4px; background: rgba(127,127,127,.18); }
+.test-chat-response pre { margin: 0.5em 0; padding: 10px 12px; overflow-x: auto; border-radius: 6px; background: #111827; color: #f8fafc; white-space: pre; }
+.test-chat-response pre code { padding: 0; background: transparent; }
 
 .stream-cursor {
   display: inline-block;
@@ -1444,6 +1451,7 @@ details.panel > summary .feat-badge {
 <div style="text-align:center;padding:20px">
   <a href="index.html" class="btn btn-train">← Back to Dashboard</a>
 </div>
+<script src="/js/markdown.js"></script>
 <script>
 const API = '';
 let experts = [];
@@ -3151,7 +3159,7 @@ async function sendTestChat() {
   let done = false;
   const render = () => {
     rafPending = false;
-    responseEl.innerHTML = escHtml(streamed) + '<span class="stream-cursor"></span>';
+    responseEl.innerHTML = JoeMarkdown.render(streamed, {streaming: true}) + '<span class="stream-cursor"></span>';
     responseEl.scrollTop = responseEl.scrollHeight;
   };
   const push = (ch) => {
@@ -3167,9 +3175,9 @@ async function sendTestChat() {
     if (testChatStreamRaf) { cancelAnimationFrame(testChatStreamRaf); testChatStreamRaf = null; }
     rafPending = false;
     if (note) {
-      responseEl.innerHTML = escHtml(streamed) + ` <span class="placeholder">${note}</span>`;
+      responseEl.innerHTML = JoeMarkdown.render(streamed) + ` <span class="placeholder">${note}</span>`;
     } else {
-      responseEl.innerHTML = escHtml(streamed);
+      responseEl.innerHTML = JoeMarkdown.render(streamed);
     }
     responseEl.scrollTop = responseEl.scrollHeight;
     sendBtn.disabled = false;
