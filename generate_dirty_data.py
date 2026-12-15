@@ -15,6 +15,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib import error as urllib_error
+from urllib import request as urllib_request
 from urllib.request import urlopen
 
 
@@ -38,6 +40,7 @@ LOCAL_ENV_KEYS = {
     "OPENCODE_BASE_URL",
     "OPENCODE_MODEL",
     "OPENCODE_FALLBACK_MODEL",
+    "OPENCODE_TRANSPORT",
 }
 LOCAL_ENV_VALUES = {}
 STATUS_LABELS = {
@@ -499,6 +502,15 @@ class DirtyDataRunner:
             getattr(args, "fallback_model", None)
             or os.environ.get("OPENCODE_FALLBACK_MODEL", DEFAULT_FALLBACK_MODEL)
         )
+        self.transport = (
+            getattr(args, "transport", None)
+            or os.environ.get("OPENCODE_TRANSPORT", "").strip()
+            or "opencode"
+        )
+        self.base_url = (
+            getattr(args, "base_url", None)
+            or os.environ.get("OPENCODE_BASE_URL", "").strip()
+        ).rstrip("/")
         self.target_append_lines = getattr(args, "target_lines", DEFAULT_TARGET_APPEND_LINES)
         self.hard_append_lines = getattr(args, "hard_lines", DEFAULT_HARD_APPEND_LINES)
         self.cli_path = None
@@ -546,13 +558,14 @@ class DirtyDataRunner:
         fallback = self.fallback_model
         if not fallback:
             return False
-        if "/" not in fallback:
-            fallback = f"opencode/{fallback}"
-        current = self.cli_model()
-        if not unavailable or current == fallback:
+        current = self.model if self.transport == "openai" else self.cli_model()
+        fallback_cmp = fallback
+        if self.transport != "openai" and "/" not in fallback_cmp:
+            fallback_cmp = f"opencode/{fallback_cmp}"
+        if not unavailable or current == fallback_cmp:
             return False
         previous = self.model
-        self.model = self.fallback_model
+        self.model = fallback
         print_status(
             "model_fallback",
             f"{previous} unavailable; switching to {self.model}",
@@ -561,6 +574,68 @@ class DirtyDataRunner:
         return True
 
     def request(self, prompt, on_content=None):
+        if self.transport == "openai":
+            return self.request_openai(prompt, on_content=on_content)
+        return self.request_opencode(prompt, on_content=on_content)
+
+    def request_openai(self, prompt, on_content=None):
+        if not self.base_url:
+            raise ApiError(0, "OPENCODE_BASE_URL is missing for openai transport")
+        if not self.api_key:
+            raise ApiError(0, "OPENCODE_API_KEY is missing for openai transport")
+        url = self.base_url + "/chat/completions"
+        payload = {
+            "model": self.model,
+            "messages": [{"role": "user", "content": prompt}],
+            "stream": True,
+            "temperature": 0.2,
+        }
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib_request.Request(
+            url,
+            data=data,
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {self.api_key}",
+            },
+            method="POST",
+        )
+        try:
+            with urllib_request.urlopen(req, timeout=300) as resp:
+                for raw in resp:
+                    line = raw.decode("utf-8", errors="replace").strip()
+                    if not line or not line.startswith("data:"):
+                        continue
+                    chunk = line[5:].strip()
+                    if chunk == "[DONE]":
+                        break
+                    try:
+                        event = json.loads(chunk)
+                    except ValueError:
+                        continue
+                    choices = event.get("choices") or []
+                    if not choices:
+                        # Some servers return error object
+                        if isinstance(event.get("error"), dict):
+                            msg = event["error"].get("message") or str(event["error"])
+                            raise ApiError(resp.status, self.redact(msg))
+                        continue
+                    delta = (choices[0] or {}).get("delta") or {}
+                    content = delta.get("content")
+                    if content and on_content:
+                        on_content(content)
+            return {}
+        except AppendCutoff:
+            raise
+        except urllib_error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            raise ApiError(exc.code, self.redact(detail or str(exc))) from exc
+        except urllib_error.URLError as exc:
+            raise ApiError(0, f"OpenAI-compatible request failed: {exc}") from exc
+        except OSError as exc:
+            raise ApiError(0, f"OpenAI-compatible request failed: {exc}") from exc
+
+    def request_opencode(self, prompt, on_content=None):
         if not self.cli_path:
             raise ApiError(0, "OpenCode CLI has not been resolved")
         command = [
@@ -734,10 +809,11 @@ class DirtyDataRunner:
                 "- If unsure, follow the brief literally; do not invent facts.\n"
                 "- Finish the brief's deliverable for this batch, then end.\n"
             )
+            model_label = self.model if self.transport == "openai" else self.cli_model().replace("opencode/", "", 1)
+            mode_label = "openai API" if self.transport == "openai" else "dirty-data agent"
             print_status(
                 "opening_request",
-                f"{expert} / {brief_path.name} | "
-                f"{self.cli_model().replace('opencode/', '', 1)} - dirty-data agent",
+                f"{expert} / {brief_path.name} | {model_label} - {mode_label}",
                 1,
             )
             user_instruction = (
@@ -899,6 +975,11 @@ def build_parser():
                         help="model id (or set OPENCODE_MODEL); default: opencode/big-pickle")
     parser.add_argument("--fallback-model", default=None,
                         help="fallback model if primary unavailable (or OPENCODE_FALLBACK_MODEL)")
+    parser.add_argument("--transport", default=None,
+                        choices=["opencode", "openai"],
+                        help="generator transport: opencode CLI (default) or openai-compatible HTTP")
+    parser.add_argument("--base-url", default=None,
+                        help="OpenAI-compatible base URL (e.g. https://host/v1) for --transport openai")
     parser.add_argument("--target-lines", type=int, default=DEFAULT_TARGET_APPEND_LINES,
                         help="target max lines per append (smaller is better for low-reasoning models)")
     parser.add_argument("--hard-lines", type=int, default=DEFAULT_HARD_APPEND_LINES,
@@ -931,21 +1012,32 @@ def main():
         print_status("dry_run_complete", "no API requests or dirty-data writes made")
         return 0
 
+    transport = (args.transport or os.environ.get("OPENCODE_TRANSPORT", "").strip() or "opencode")
     if not os.environ.get("OPENCODE_API_KEY", "").strip():
         print_status(
             "configuration_error",
             "OPENCODE_API_KEY is missing; set it in the environment and retry",
         )
         return 2
+    if transport == "openai" and not (args.base_url or os.environ.get("OPENCODE_BASE_URL", "").strip()):
+        print_status(
+            "configuration_error",
+            "OPENCODE_BASE_URL is missing; set --base-url or OPENCODE_BASE_URL for --transport openai",
+        )
+        return 2
 
     enter_queue = EnterRetryQueue()
     runner = DirtyDataRunner(args, enter_queue)
-    try:
-        cli_path = runner.resolve_cli()
-    except ApiError as exc:
-        print_status("worker_stopped", f"OpenCode CLI setup failed: {runner.redact(exc.detail)}")
-        enter_queue.stop()
-        return 2
+    cli_path = None
+    if runner.transport == "opencode":
+        try:
+            cli_path = runner.resolve_cli()
+        except ApiError as exc:
+            print_status("worker_stopped", f"OpenCode CLI setup failed: {runner.redact(exc.detail)}")
+            enter_queue.stop()
+            return 2
+    else:
+        print_status("opencode_cli_ready", f"transport=openai model={runner.model} base={runner.base_url}")
 
     try:
         requested = parse_resource_limit(args.max_workers)
