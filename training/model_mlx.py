@@ -518,14 +518,17 @@ class JoeBrain:
             ctx = ids[-self.T:]
             ctx_arr = mx.array(np.array(ctx, dtype=np.int32))
             logits, _ = self.forward(ctx_arr)
-            last_logits = logits[-1] / temperature
-            probs = softmax(last_logits)
-            p = np.array(probs).astype(np.float64)
-            p = p / p.sum()
-            if not np.all(np.isfinite(p)):
-                p = np.ones(len(p)) / len(p)
-            next_id = np.random.choice(len(p), p=p)
-            ids.append(int(next_id))
+            if temperature <= 0:
+                next_id = int(np.argmax(np.array(logits[-1])))
+            else:
+                last_logits = logits[-1] / temperature
+                probs = softmax(last_logits)
+                p = np.array(probs).astype(np.float64)
+                p = p / p.sum()
+                if not np.all(np.isfinite(p)):
+                    p = np.ones(len(p)) / len(p)
+                next_id = int(np.random.choice(len(p), p=p))
+            ids.append(next_id)
             cut = self._find_stop(tokenizer, ids, prompt_len, STOPS)
             if cut is not None:
                 return tokenizer.decode(ids[:cut])
@@ -566,22 +569,13 @@ class JoeBrain:
         """Fast generation using KV cache (prefill + forward_one)."""
         STOPS = ['\nUser:', '\nJoe:']
         ids = tokenizer.encode(prompt)
+        if max_new <= 0:
+            return tokenizer.decode(ids)
         prompt_len = len(ids)
         logits, kv_cache = self.prefill(mx.array(np.array(ids[-self.T:], dtype=np.int32)))
-        last_logits = logits / temperature
-        probs = softmax(last_logits)
-        p = np.array(probs).astype(np.float64)
-        p = p / p.sum()
-        if not np.all(np.isfinite(p)):
-            p = np.ones(len(p)) / len(p)
-        next_id = int(np.random.choice(len(p), p=p))
-        ids.append(next_id)
-        cut = self._find_stop(tokenizer, ids, prompt_len, STOPS)
-        if cut is not None:
-            return tokenizer.decode(ids[:cut])
-        for _ in range(max_new - 1):
-            pos = len(ids) - 1
-            logits, kv_cache = self.forward_one(ids[-1], pos, kv_cache)
+        if temperature <= 0:
+            next_id = int(np.argmax(np.array(logits)))
+        else:
             last_logits = logits / temperature
             probs = softmax(last_logits)
             p = np.array(probs).astype(np.float64)
@@ -589,6 +583,23 @@ class JoeBrain:
             if not np.all(np.isfinite(p)):
                 p = np.ones(len(p)) / len(p)
             next_id = int(np.random.choice(len(p), p=p))
+        ids.append(next_id)
+        cut = self._find_stop(tokenizer, ids, prompt_len, STOPS)
+        if cut is not None:
+            return tokenizer.decode(ids[:cut])
+        for _ in range(max_new - 1):
+            pos = len(ids) - 1
+            logits, kv_cache = self.forward_one(ids[-1], pos, kv_cache)
+            if temperature <= 0:
+                next_id = int(np.argmax(np.array(logits)))
+            else:
+                last_logits = logits / temperature
+                probs = softmax(last_logits)
+                p = np.array(probs).astype(np.float64)
+                p = p / p.sum()
+                if not np.all(np.isfinite(p)):
+                    p = np.ones(len(p)) / len(p)
+                next_id = int(np.random.choice(len(p), p=p))
             ids.append(next_id)
             cut = self._find_stop(tokenizer, ids, prompt_len, STOPS)
             if cut is not None:

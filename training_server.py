@@ -325,7 +325,7 @@ def generate_variant(model, prompt, max_new=60, temperature=0.5, top_k=0):
             next_id = int(NP.argmax(logits))
         ids.append(next_id)
         token = TOK.id_to_token.get(next_id, '')
-        if not token or not all(ord(c) <= 127 for c in token):
+        if not token:
             continue
         buf += token
         for stop in STOPS:
@@ -1262,7 +1262,7 @@ def _watchdog_tick():
                     break
             goal = (entry or {}).get('loss_goal', 0.044)
             if recent_avg <= goal:
-                _notify_async('auto-stop', f'"{name}" reached loss goal {goal:.4f}')
+                _notify_async(f'auto-stop: "{name}" reached loss goal {goal:.4f}')
                 _stop_expert(name)
                 return
         # --- divergence watchdog (feat 18) ---
@@ -1271,7 +1271,7 @@ def _watchdog_tick():
             var = sum((x - mean) ** 2 for x in hist) / len(hist)
             std = var ** 0.5
             if std > 0 and recent_avg > mean + sigma * std:
-                _notify_async('auto-stop', f'"{name}" diverging (loss {recent_avg:.4f} > {mean:.4f}+{sigma}σ)')
+                _notify_async(f'auto-stop: "{name}" diverging (loss {recent_avg:.4f} > {mean:.4f}+{sigma}σ)')
                 _stop_expert(name)
 
 def _recent_losses(name, n):
@@ -1425,7 +1425,7 @@ def generate_stream(model, prompt, max_new=150):
         next_id = int(NP.argmax(logits[-1]))
         ids.append(next_id)
         token = TOK.id_to_token.get(next_id, '')
-        if not token or not all(ord(c) <= 127 for c in token):
+        if not token:
             continue
         buf += token
         for stop in STOPS:
@@ -1595,7 +1595,8 @@ class TrainingHandler(BaseHTTPRequestHandler):
 
         try:
             filepath = os.path.realpath(os.path.join(TRAINING_UI, path))
-            if not filepath.startswith(os.path.realpath(TRAINING_UI)):
+            ui_root = os.path.realpath(TRAINING_UI)
+            if filepath != ui_root and not filepath.startswith(ui_root + os.sep):
                 self.send_response(403)
                 self.end_headers()
                 self.wfile.write(b'Forbidden')
@@ -2989,6 +2990,8 @@ class TrainingHandler(BaseHTTPRequestHandler):
         self._json({'ok': True, 'expert': expert, 'msg': msg, 'grid': grid})
 
     def _handle_tokenize(self, data):
+        if TOK is None:
+            self._json({'error': 'tokenizer not loaded'}, 500); return
         text = (data.get('text') or '').strip()
         if not text:
             self._json({'error': 'missing text'}, 400); return
@@ -3004,7 +3007,11 @@ class TrainingHandler(BaseHTTPRequestHandler):
             self._json({'error': f'unknown expert: {name}'}, 400); return
         limit = data.get('limit')
         args = [sys.executable, os.path.join(BASE, 'training', 'panel_sample_gallery.py'), '--name', name]
-        if limit: args += ['--limit', str(int(limit))]
+        if limit:
+            try:
+                args += ['--limit', str(int(limit))]
+            except (TypeError, ValueError):
+                self._json({'error': 'invalid limit'}, 400); return
         try:
             r = subprocess.run(args, capture_output=True, text=True, timeout=60)
             if r.returncode != 0:
@@ -3059,7 +3066,11 @@ class TrainingHandler(BaseHTTPRequestHandler):
         steps = data.get('steps')
         force = bool(data.get('force', False))
         args = [sys.executable, os.path.join(BASE, 'training', 'panel_wizard.py'), '--new-name', new_name]
-        if steps: args += ['--steps', str(int(steps))]
+        if steps:
+            try:
+                args += ['--steps', str(int(steps))]
+            except (TypeError, ValueError):
+                self._json({'error': 'invalid steps'}, 400); return
         if force: args += ['--force']
         try:
             r = subprocess.run(args, capture_output=True, text=True, timeout=300)

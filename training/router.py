@@ -41,21 +41,26 @@ class RouterNet:
         idx = np.asarray(idx, dtype=np.int32)
         T = len(idx)
         if T > self.T:
-            idx = idx[-self.T:]
+            idx = idx[:self.T]
             T = self.T
 
-        x = self.p['wte'][idx] + self.p['wpe'][:T]
-        # Mask out padding (token id 0) from both mean and max pooling
-        mask = (idx != 0).astype(np.float32)
-        n = mask.sum()
-        if n == 0:
-            n = 1
-        # Mean pooling (masked)
-        h_mean = (x * mask[:, None]).sum(axis=0) / n
-        # Max pooling (masked): pad real tokens with -inf so padding is ignored
-        x_masked = np.where(mask[:, None] > 0, x, -1e9)
-        h_max = x_masked.max(axis=0)
-        h = np.concatenate([h_mean, h_max])
+        if T == 0:
+            h = np.zeros(2 * self.C, dtype=np.float32)
+        else:
+            x = self.p['wte'][idx] + self.p['wpe'][:T]
+            # Mask out padding (token id 0) from both mean and max pooling
+            mask = (idx != 0).astype(np.float32)
+            n = mask.sum()
+            if n == 0:
+                h_mean = np.zeros(self.C, dtype=np.float32)
+                h_max = np.zeros(self.C, dtype=np.float32)
+            else:
+                # Mean pooling (masked)
+                h_mean = (x * mask[:, None]).sum(axis=0) / n
+                # Max pooling (masked): pad real tokens with -inf so padding is ignored
+                x_masked = np.where(mask[:, None] > 0, x, -1e9)
+                h_max = x_masked.max(axis=0)
+            h = np.concatenate([h_mean, h_max])
 
         # Block 1: LN + FC + ReLU + residual
         mean = h.mean()

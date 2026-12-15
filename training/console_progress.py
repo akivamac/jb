@@ -57,7 +57,8 @@ class TrainingConsole:
         if user is None:
             user = lines[0] if lines else ""
         if joe is None:
-            remaining = [line for line in lines if line != lines[0]]
+            first = lines[0] if lines else ""
+            remaining = [line for line in lines if line != first]
             joe = remaining[0].strip().strip("\"") if remaining else ""
 
         result = [f"Sample at step {step}:",

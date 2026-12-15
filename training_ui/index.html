@@ -1642,8 +1642,7 @@ let sse = null;
 let sseConnected = false;
 
 // --- feat 2: auto PASSED derived from /api/evals ---
-const PASSED_EXPERTS = new Set(['greeting', 'emotion', 'knowledge', 'coding', 'cot', 'python', 'horse', 'tree', 'reptiles', 'fish']);
-let passedExperts = new Set(PASSED_EXPERTS);
+let passedExperts = new Set();
 
 // --- fleet-level stats from the payload (feats 71/100/17) ---
 let fleetStats = { resources: null, avg_loss: null, total_step: 0, squad_health: null, running_count: 0 };
@@ -1794,7 +1793,7 @@ async function fetchEvals() {
         if (acc != null && acc >= passPct) newPassed.add(name);
       }
     }
-    if (newPassed.size) passedExperts = newPassed;
+    passedExperts = newPassed;
     if (rows) {
       for (const row of rows) { if (row && row.name) evalCache[row.name] = [row]; }
     } else if (data && typeof data === 'object') {

@@ -105,7 +105,7 @@ def generate_stream(model, prompt, max_new=150, temperature=1.0):
         next_id = int(np.random.choice(len(probs), p=probs))
         ids.append(next_id)
         token = tok.id_to_token.get(next_id, '')
-        if token and all(ord(c) <= 127 for c in token):
+        if token:
             pending += token
             for stop in STOPS:
                 if stop in pending:
@@ -158,7 +158,7 @@ def generate_blended_stream(models_weights, prompt, max_new=150, temperature=1.0
         next_id = int(np.argmax(avg_prob))
         ids.append(next_id)
         token = tok.id_to_token.get(next_id, '')
-        if token and all(ord(c) <= 127 for c in token):
+        if token:
             pending += token
             for stop in STOPS:
                 if stop in pending:
@@ -289,20 +289,27 @@ class Handler(BaseHTTPRequestHandler):
         if path == '':
             path = 'index.html'
 
-        filepath = os.path.join(os.path.dirname(__file__), path)
-        real = os.path.realpath(filepath)
         root = os.path.realpath(os.path.dirname(__file__))
-        if not real.startswith(root + os.sep) and real != root:
+        filepath = os.path.realpath(os.path.join(root, path))
+        allowed_files = {os.path.realpath(os.path.join(root, f))
+                         for f in ('index.html', 'favicon.svg')}
+        allowed = filepath in allowed_files
+        if not allowed:
+            for dirname in ('js',):
+                dreal = os.path.realpath(os.path.join(root, dirname))
+                if filepath.startswith(dreal + os.sep):
+                    allowed = True
+                    break
+        if not allowed:
             self.send_response(403)
             self.end_headers()
             self.wfile.write(b'Forbidden')
             return
-        if not os.path.exists(real) or not os.path.isfile(real):
+        if not os.path.exists(filepath) or not os.path.isfile(filepath):
             self.send_response(404)
             self.end_headers()
             self.wfile.write(b'Not found')
             return
-        filepath = real
 
         ext = os.path.splitext(filepath)[1]
         types = {
@@ -319,7 +326,6 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', len(data))
-        self.send_header('Access-Control-Allow-Origin', '*')
         self.end_headers()
         self.wfile.write(data)
 

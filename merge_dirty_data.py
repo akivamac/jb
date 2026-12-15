@@ -147,9 +147,17 @@ def merge(name, require_v2=False):
             seen.append(normalized)
             accepted.append(block)
 
-    with open(train_path, 'a') as f:
-        for block in accepted:
-            f.write('\n'.join(block) + '\n\n')
+    if accepted:
+        needs_newline = False
+        if os.path.exists(train_path) and os.path.getsize(train_path) > 0:
+            with open(train_path, 'rb') as rf:
+                rf.seek(-1, os.SEEK_END)
+                needs_newline = rf.read(1) != b'\n'
+        with open(train_path, 'a') as f:
+            if needs_newline:
+                f.write('\n')
+            for block in accepted:
+                f.write('\n'.join(block) + '\n\n')
 
     log_path = os.path.join(expert_dir, 'merge_dirty_data.log')
     with open(log_path, 'a') as f:
