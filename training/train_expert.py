@@ -25,6 +25,7 @@ import time
 import math
 import signal
 import fcntl
+import shlex
 import subprocess
 import traceback
 
@@ -56,52 +57,196 @@ def _lock_path(name):
 REPO = os.path.dirname(os.path.dirname(__file__))
 
 
-def is_pid_running(pid):
+def _read_lock_pid(lock_path):
+    try:
+        with open(lock_path) as f:
+            text = f.read().strip()
+        return int(text) if text else None
+    except (OSError, ValueError):
+        return None
+
+
+def _get_pid_cmdline(pid):
+    try:
+        result = subprocess.run(['ps', '-p', str(pid), '-o', 'args='],
+                                capture_output=True, text=True, timeout=2)
+        if result.returncode == 0 and result.stdout.strip():
+            return result.stdout.strip()
+    except Exception:
+        pass
+    try:
+        with open(f'/proc/{pid}/cmdline', 'rb') as f:
+            cmdline = f.read().replace(b'\x00', b' ').decode('utf-8', 'replace').strip()
+        return cmdline or None
+    except Exception:
+        return None
+
+
+def _cmdline_matches_expert(cmdline, expert_name=None):
+    try:
+        parts = shlex.split(cmdline)
+    except ValueError:
+        parts = cmdline.split()
+    if not any(os.path.basename(part) == 'train_expert.py' for part in parts):
+        return False
+    if expert_name is None:
+        return True
+    for index, part in enumerate(parts):
+        if part == '--name' and index + 1 < len(parts):
+            return parts[index + 1] == expert_name
+        if part.startswith('--name='):
+            return part.split('=', 1)[1] == expert_name
+    return False
+
+
+def is_pid_running(pid, expert_name=None):
+    if pid is None or pid <= 0:
+        return False
     try:
         os.kill(pid, 0)
     except OSError:
         return False
-    try:
-        result = subprocess.run(['ps', '-p', str(pid), '-o', 'args='],
-                                capture_output=True, text=True, timeout=2)
-        return 'train_expert' in result.stdout
-    except Exception:
+    cmdline = _get_pid_cmdline(pid)
+    if not cmdline:
         return False
+    return _cmdline_matches_expert(cmdline, expert_name)
 
 
 def get_running_train_pid(name):
     lock_path = _lock_path(name)
     if not os.path.exists(lock_path):
         return None
-    try:
-        with open(lock_path) as f:
-            pid = int(f.read().strip())
-        if is_pid_running(pid):
-            try:
-                result = subprocess.run(['ps', '-p', str(pid), '-o', 'args='],
-                               capture_output=True, text=True, timeout=2)
-                if "train_expert" in result.stdout:
-                    return pid
-            except Exception:
-                return pid
-    except Exception:
-        pass
+    pid = _read_lock_pid(lock_path)
+    if pid is not None and pid != os.getpid() and is_pid_running(pid, name):
+        return pid
     return None
 
 
-def write_lock(name, pid):
+def _append_log(log_path, line):
+    if not log_path:
+        return
     try:
-        with open(_lock_path(name), "w") as f:
-            f.write(str(pid))
+        with open(log_path, 'a') as lf:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+            lf.write(line)
+            lf.flush()
+            fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+
+
+def acquire_lock(name, log_path=None):
+    """Atomically acquire this expert's lock, stopping any prior trainer first.
+
+    Uses flock held for the process lifetime so concurrent launches cannot both
+    train, while keeping the PID in the lock file for dashboard compatibility.
+    """
+    lock_path = _lock_path(name)
+    os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+    signaled = set()
+    deadline = time.time() + 180
+    while True:
+        fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(fd)
+            pid = _read_lock_pid(lock_path)
+            if pid is not None and pid != os.getpid() and is_pid_running(pid, name):
+                if pid not in signaled:
+                    print(f"[INFO] Found existing training (PID {pid}). Signaling to save and stop...")
+                    _append_log(
+                        log_path,
+                        f"# [{time.strftime('%Y-%m-%d %H:%M:%S')}] STOP_PREV: signaling PID {pid} to stop\n",
+                    )
+                    signaled.add(pid)
+                    try:
+                        os.kill(pid, signal.SIGUSR1)
+                    except OSError as e:
+                        print(f"[WARN] Could not signal previous: {e}")
+                if time.time() > deadline:
+                    print("[WARN] Previous did not exit gracefully; forcing...")
+                    try:
+                        os.kill(pid, signal.SIGTERM)
+                    except OSError:
+                        pass
+                    time.sleep(2)
+                    deadline = time.time() + 30
+            time.sleep(0.2)
+            continue
+
+        try:
+            path_stat = os.stat(lock_path)
+            fd_stat = os.fstat(fd)
+        except OSError:
+            os.close(fd)
+            continue
+        if (path_stat.st_dev, path_stat.st_ino) != (fd_stat.st_dev, fd_stat.st_ino):
+            os.close(fd)
+            continue
+
+        # Handle a legacy trainer that did not hold the flock.
+        old_pid = None
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            content = os.read(fd, 64).decode('utf-8', 'replace').strip()
+            if content:
+                old_pid = int(content)
+        except (OSError, ValueError):
+            old_pid = None
+        if old_pid is not None and old_pid != os.getpid() and is_pid_running(old_pid, name):
+            print(f"[INFO] Found existing training (PID {old_pid}). Signaling to save and stop...")
+            try:
+                os.kill(old_pid, signal.SIGUSR1)
+                for _ in range(180):
+                    if not is_pid_running(old_pid, name):
+                        break
+                    time.sleep(0.5)
+                else:
+                    print("[WARN] Previous did not exit gracefully; forcing...")
+                    os.kill(old_pid, signal.SIGTERM)
+                    time.sleep(2)
+            except OSError as e:
+                print(f"[WARN] Could not signal previous: {e}")
+
+        os.lseek(fd, 0, os.SEEK_SET)
+        os.ftruncate(fd, 0)
+        os.write(fd, str(os.getpid()).encode())
+        try:
+            os.fsync(fd)
+        except OSError:
+            pass
+        return fd
+
+
+def remove_lock(name, fd=None):
+    lock_path = _lock_path(name)
+    try:
+        if fd is not None:
+            try:
+                path_stat = os.stat(lock_path)
+                fd_stat = os.fstat(fd)
+                if (path_stat.st_dev, path_stat.st_ino) == (fd_stat.st_dev, fd_stat.st_ino):
+                    os.remove(lock_path)
+            except OSError:
+                pass
+        elif _read_lock_pid(lock_path) == os.getpid():
+            os.remove(lock_path)
     except Exception:
         pass
 
 
-def remove_lock(name):
-    try:
-        os.remove(_lock_path(name))
-    except Exception:
-        pass
+def release_lock(name, fd):
+    remove_lock(name, fd)
+    if fd is not None:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        try:
+            os.close(fd)
+        except OSError:
+            pass
 
 
 def cosine_lr(step, total_steps, lr_max, lr_min=1e-4, warmup=100):
@@ -147,14 +292,51 @@ def detect_conversation_format(blocks, min_multi_blocks=2):
     return False
 
 
+def _block_has_context_markers(lines):
+    return any(line.lower().startswith(('prev:', 'train:')) for line in lines)
+
+
 def build_conversation_groups(tok, blocks, window):
     """Tokenize blocks and group consecutive blocks into window-sized conversation
-    bundles. Returns a list of token arrays; each bundle is sampled independently
-    so windows never straddle unrelated conversations."""
-    block_ids = [np.array(tok.encode('\n\n'.join(b)), dtype=np.int32) for b in blocks]
+    bundles. Returns a list of (tokens, mask) pairs; each bundle is sampled
+    independently so windows never straddle unrelated conversations."""
+    window = max(1, window)
+    block_ids = []
+    block_masks = []
+    block_is_context = []
+    for block in blocks:
+        block_text = '\n'.join(block)
+        is_context = _block_has_context_markers(block)
+        if is_context:
+            tokens, mask = encode_training_data(tok, block_text)
+        else:
+            tokens = np.asarray(tok.encode(block_text), dtype=np.int32)
+            mask = np.ones(len(tokens), dtype=np.float32)
+        block_ids.append(np.asarray(tokens, dtype=np.int32))
+        block_masks.append(np.asarray(mask, dtype=np.float32))
+        block_is_context.append(is_context)
+
+    separator = np.asarray(tok.encode('\n\n'), dtype=np.int32)
     groups = []
     for i in range(0, len(block_ids), window):
-        groups.append(np.concatenate(block_ids[i:i + window]))
+        token_parts = []
+        mask_parts = []
+        for index in range(i, min(i + window, len(block_ids))):
+            if token_parts:
+                token_parts.append(separator)
+                separator_mask = 0.0 if (
+                    block_is_context[index - 1] or block_is_context[index]
+                ) else 1.0
+                mask_parts.append(
+                    np.full(len(separator), separator_mask, dtype=np.float32)
+                )
+            token_parts.append(block_ids[index])
+            mask_parts.append(block_masks[index])
+        if token_parts:
+            groups.append((
+                np.concatenate(token_parts),
+                np.concatenate(mask_parts),
+            ))
     return groups
 
 
@@ -222,30 +404,11 @@ def git_push(name, step):
         print(f"  [git push failed: {e}]")
 
 
-def remove_stale_locks():
-    expert_dir = os.path.join(BASE, 'experts')
-    if not os.path.isdir(expert_dir):
-        return
-    for fname in os.listdir(expert_dir):
-        fpath = os.path.join(expert_dir, fname, 'training.lock')
-        if not os.path.exists(fpath):
-            continue
-        try:
-            with open(fpath) as f:
-                pid = int(f.read().strip())
-            if not is_pid_running(pid):
-                os.remove(fpath)
-        except (ValueError, OSError):
-            os.remove(fpath)
-
-
 def train_expert(name, steps=2000, lr=3e-4, seq_len=128, batch_size=8,
                  embed_dim=128, n_heads=4, n_layers=3, log_every=100,
                  sample_every=0, resume=False, push_every=0, save_every=0,
                  tag=None, window=4, force_conversations=False,
                  stop_at_loss=None, stop_sigma=None):
-
-    remove_stale_locks()
 
     expert_dir = os.path.join(BASE, 'experts', name)
     data_path = os.path.join(expert_dir, f'{name}_train.txt')
@@ -263,112 +426,8 @@ def train_expert(name, steps=2000, lr=3e-4, seq_len=128, batch_size=8,
         print("Run training/train.py first to build the tokenizer.")
         sys.exit(1)
 
-    tok = Tokenizer()
-    tok.load(TOK_PATH)
-    print(f"Tokenizer loaded (vocab {tok.size})")
-
-    with open(data_path) as f:
-        raw = f.read()
-    print(f"Training text: {len(raw):,} characters from {data_path}")
-
-    data, target_mask = encode_training_data(tok, raw)
-    print(f"Encoded: {len(data):,} tokens")
-    has_context_only = not np.all(target_mask)
-
-    JB = get_model_class()
-    if os.path.exists(model_path):
-        model = JB.load(model_path)
-        seq_len = model.T
-        if resume:
-            print(f"Resumed expert '{name}' from {model_path} (Adam step {model.t})")
-        else:
-            print(f"Loaded existing expert '{name}' from {model_path} (fresh optimizer)")
-            model.t = 0
-            model.m = {k: np.zeros_like(v) for k, v in model.p.items()}
-            model.v = {k: np.zeros_like(v) for k, v in model.p.items()}
-    else:
-        model = JB(
-            vocab_size=tok.size,
-            embed_dim=embed_dim,
-            n_heads=n_heads,
-            n_layers=n_layers,
-            seq_len=seq_len,
-        )
-
-    if len(data) < seq_len + 10:
-        print(f"ERROR: Not enough data ({len(data)} tokens). Need at least {seq_len + 10}.")
-        sys.exit(1)
-
-    total_params = sum(v.size for v in model.p.values())
-    print(f"Expert '{name}': {total_params:,} params | {model.L} layers | dim {model.C}")
-    print(f"Training for {steps} steps | lr={lr} | seq={seq_len} | batch={batch_size}\n")
-
-    blocks = split_blocks(raw)
-    conv_mode = (not has_context_only
-                 and (force_conversations or detect_conversation_format(blocks)))
-    conv_groups = None
-    if has_context_only:
-        print("  [context-only] prev: tokens are context; loss is applied only to train:")
-    if conv_mode:
-        conv_groups = build_conversation_groups(tok, blocks, window)
-        conv_groups = [g for g in conv_groups if len(g) >= seq_len + 1]
-        if not conv_groups:
-            conv_groups = None
-            print("  [conversations] No group long enough for seq_len; falling back to flat sampling")
-        else:
-            print(f"  [conversations] {len(blocks)} blocks in {len(conv_groups)} window groups (window={window})")
-
-    effective_lr = RESUME_LR if resume else lr
-    print(f"# EFFECTIVE [{time.strftime('%Y-%m-%d %H:%M:%S')}] seq_len={seq_len} lr={effective_lr} backend={BACKEND}", file=sys.stderr, flush=True)
-
-    losses = []
-    start = time.time()
-    last_log_time = start
-    last_log_step = 0
-    console = TrainingConsole()
-
     cmd = " ".join(sys.argv)
     log_path = os.path.join(expert_dir, "training.log")
-
-    prev_pid = get_running_train_pid(name)
-    if prev_pid is not None and prev_pid != os.getpid():
-        print(f"[INFO] Found existing training (PID {prev_pid}). Signaling to save and stop...")
-        with open(log_path, "a") as lf:
-            fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
-            lf.write(f"# [{time.strftime('%Y-%m-%d %H:%M:%S')}] STOP_PREV: signaling PID {prev_pid} to stop\n")
-            fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
-        try:
-            os.kill(prev_pid, signal.SIGUSR1)
-            for _ in range(180):
-                if not is_pid_running(prev_pid):
-                    break
-                time.sleep(1)
-            else:
-                print("[WARN] Previous did not exit gracefully; forcing...")
-                os.kill(prev_pid, signal.SIGTERM)
-                time.sleep(2)
-        except Exception as e:
-            print(f"[WARN] Could not signal previous: {e}")
-
-    if resume and os.path.exists(log_path):
-        with open(log_path, "a") as lf:
-            if tag:
-                lf.write(f"# TAG [{time.strftime('%Y-%m-%d %H:%M:%S')}] {tag}\n")
-            lf.write(f"# [{time.strftime('%Y-%m-%d %H:%M:%S')}] RESUME: {cmd}\n")
-    else:
-        with open(log_path, "w") as lf:
-            if tag:
-                lf.write(f"# TAG [{time.strftime('%Y-%m-%d %H:%M:%S')}] {tag}\n")
-            lf.write(f"# [{time.strftime('%Y-%m-%d %H:%M:%S')}] START: {cmd}\n")
-            lf.write("# step,loss,lr,steps_per_sec,timestamp\n")
-
-    with open(log_path, "a") as lf:
-        if conv_mode and conv_groups is not None:
-            lf.write(f"# [{time.strftime('%Y-%m-%d %H:%M:%S')}] CONVERSATIONS: {len(blocks)} blocks, window={window}\n")
-        elif window >= 2:
-            lf.write(f"# [{time.strftime('%Y-%m-%d %H:%M:%S')}] WINDOW ignored (flat data)\n")
-
-    write_lock(name, os.getpid())
 
     should_stop = [False]
     def handle_stop(signum, frame):
@@ -377,6 +436,14 @@ def train_expert(name, steps=2000, lr=3e-4, seq_len=128, batch_size=8,
     signal.signal(signal.SIGINT, handle_stop)
     signal.signal(signal.SIGTERM, handle_stop)
 
+    # Stop any prior trainer for this expert and acquire the lock before
+    # loading data or the checkpoint, so its final save is included.
+    lock_fd = acquire_lock(name, log_path)
+
+    model = None
+    tok = None
+    save_on_exit = False
+    checkpoint_loaded = False
     completed = False
     interrupted = False
     step = 0
@@ -386,8 +453,121 @@ def train_expert(name, steps=2000, lr=3e-4, seq_len=128, batch_size=8,
     mom_away_checks = 0
     last_mom_check = 0.0
     checkpoint_saved = False
-    console.start()
+    losses = []
+    start = time.time()
+    last_log_time = start
+    last_log_step = 0
+    console = TrainingConsole()
+
     try:
+        tok = Tokenizer()
+        tok.load(TOK_PATH)
+        print(f"Tokenizer loaded (vocab {tok.size})")
+
+        with open(data_path) as f:
+            raw = f.read()
+        print(f"Training text: {len(raw):,} characters from {data_path}")
+
+        data, target_mask = encode_training_data(tok, raw)
+        print(f"Encoded: {len(data):,} tokens")
+        has_context_only = not np.all(target_mask)
+
+        JB = get_model_class()
+        if os.path.exists(model_path):
+            model = JB.load(model_path)
+            seq_len = model.T
+            if resume:
+                checkpoint_loaded = True
+                print(f"Resumed expert '{name}' from {model_path} (Adam step {model.t})")
+            else:
+                print(f"Loaded existing expert '{name}' from {model_path} (fresh optimizer)")
+                model.t = 0
+                model.m = {k: np.zeros_like(v) for k, v in model.p.items()}
+                model.v = {k: np.zeros_like(v) for k, v in model.p.items()}
+        else:
+            model = JB(
+                vocab_size=tok.size,
+                embed_dim=embed_dim,
+                n_heads=n_heads,
+                n_layers=n_layers,
+                seq_len=seq_len,
+            )
+
+        if len(data) < seq_len + 10:
+            print(f"ERROR: Not enough data ({len(data)} tokens). Need at least {seq_len + 10}.")
+            sys.exit(1)
+
+        use_resume_lr = resume and checkpoint_loaded
+        display_lr = RESUME_LR if use_resume_lr else lr
+        total_params = sum(v.size for v in model.p.values())
+        print(f"Expert '{name}': {total_params:,} params | {model.L} layers | dim {model.C}")
+        print(f"Training for {steps} steps | lr={display_lr} | seq={seq_len} | batch={batch_size}\n")
+
+        blocks = split_blocks(raw)
+        conv_mode = force_conversations or detect_conversation_format(blocks)
+        conv_groups = None
+        conv_group_starts = None
+        if has_context_only:
+            print("  [context-only] prev: tokens are context; loss is applied only to train:")
+        if conv_mode:
+            raw_groups = build_conversation_groups(tok, blocks, window)
+            filtered_groups = []
+            filtered_starts = []
+            for tokens, mask in raw_groups:
+                if len(tokens) < seq_len + 1:
+                    continue
+                if has_context_only:
+                    starts = [
+                        s for s in range(0, len(tokens) - seq_len)
+                        if mask[s + 1:s + seq_len + 1].sum() > 0
+                    ]
+                else:
+                    starts = list(range(0, len(tokens) - seq_len))
+                if not starts:
+                    continue
+                filtered_groups.append((tokens, mask))
+                filtered_starts.append(np.asarray(starts, dtype=np.int64))
+            conv_groups = filtered_groups
+            conv_group_starts = filtered_starts
+            if not conv_groups:
+                conv_groups = None
+                conv_group_starts = None
+                print("  [conversations] No group long enough for seq_len; falling back to flat sampling")
+            else:
+                print(f"  [conversations] {len(blocks)} blocks in {len(conv_groups)} window groups (window={window})")
+
+        valid_flat_starts = None
+        if conv_groups is None and has_context_only:
+            valid_flat_starts = np.asarray([
+                s for s in range(0, len(data) - seq_len)
+                if target_mask[s + 1:s + seq_len + 1].sum() > 0
+            ], dtype=np.int64)
+            if len(valid_flat_starts) == 0:
+                print("ERROR: No training windows contain train: target tokens")
+                sys.exit(1)
+
+        print(f"# EFFECTIVE [{time.strftime('%Y-%m-%d %H:%M:%S')}] seq_len={seq_len} lr={display_lr} backend={BACKEND}", file=sys.stderr, flush=True)
+
+        if use_resume_lr and os.path.exists(log_path):
+            with open(log_path, "a") as lf:
+                if tag:
+                    lf.write(f"# TAG [{time.strftime('%Y-%m-%d %H:%M:%S')}] {tag}\n")
+                lf.write(f"# [{time.strftime('%Y-%m-%d %H:%M:%S')}] RESUME: {cmd}\n")
+        else:
+            with open(log_path, "w") as lf:
+                if tag:
+                    lf.write(f"# TAG [{time.strftime('%Y-%m-%d %H:%M:%S')}] {tag}\n")
+                lf.write(f"# [{time.strftime('%Y-%m-%d %H:%M:%S')}] START: {cmd}\n")
+                lf.write("# step,loss,lr,steps_per_sec,timestamp\n")
+
+        with open(log_path, "a") as lf:
+            if conv_mode and conv_groups is not None:
+                lf.write(f"# [{time.strftime('%Y-%m-%d %H:%M:%S')}] CONVERSATIONS: {len(blocks)} blocks, window={window}\n")
+            elif window >= 2:
+                lf.write(f"# [{time.strftime('%Y-%m-%d %H:%M:%S')}] WINDOW ignored (flat data)\n")
+
+        save_on_exit = True
+        console.start()
         for step in range(1, steps + 1):
             if should_stop[0]:
                 interrupted = True
@@ -430,17 +610,34 @@ def train_expert(name, steps=2000, lr=3e-4, seq_len=128, batch_size=8,
 
             if conv_groups is not None:
                 gidx = np.random.randint(0, len(conv_groups), size=batch_size)
-                starts = [np.random.randint(0, len(conv_groups[g]) - seq_len) for g in gidx]
-                x_batch = np.stack([conv_groups[g][s:s + seq_len] for g, s in zip(gidx, starts)])
-                y_batch = np.stack([conv_groups[g][s + 1:s + seq_len + 1] for g, s in zip(gidx, starts)])
-                batch_mask = None
+                starts = [
+                    int(conv_group_starts[g][np.random.randint(0, len(conv_group_starts[g]))])
+                    for g in gidx
+                ]
+                x_batch = np.stack([
+                    conv_groups[g][0][s:s + seq_len] for g, s in zip(gidx, starts)
+                ])
+                y_batch = np.stack([
+                    conv_groups[g][0][s + 1:s + seq_len + 1] for g, s in zip(gidx, starts)
+                ])
+                batch_mask = (np.stack([
+                    conv_groups[g][1][s + 1:s + seq_len + 1] for g, s in zip(gidx, starts)
+                ]) if has_context_only else None)
             else:
-                starts = np.random.randint(0, len(data) - seq_len, size=batch_size)
+                if valid_flat_starts is not None:
+                    starts = valid_flat_starts[
+                        np.random.randint(0, len(valid_flat_starts), size=batch_size)
+                    ]
+                else:
+                    starts = np.random.randint(0, len(data) - seq_len, size=batch_size)
                 x_batch = np.stack([data[s:s + seq_len] for s in starts])
                 y_batch = np.stack([data[s + 1:s + seq_len + 1] for s in starts])
                 batch_mask = (np.stack([
                     target_mask[s + 1:s + seq_len + 1] for s in starts
                 ]) if has_context_only else None)
+            if batch_mask is not None and float(batch_mask.sum()) <= 0:
+                # Defensive: never step/update metrics on an all-masked window.
+                continue
 
             logits, cache = model.forward(x_batch)
             batch_loss, dlogits = model.loss(logits, y_batch, mask=batch_mask)
@@ -453,7 +650,7 @@ def train_expert(name, steps=2000, lr=3e-4, seq_len=128, batch_size=8,
                 continue
             model.backward(dlogits, cache)
 
-            eff_lr = RESUME_LR if resume else cosine_lr(step, steps, lr)
+            eff_lr = RESUME_LR if use_resume_lr else cosine_lr(step, steps, lr)
             model.step(eff_lr)
             losses.append(batch_loss)
 
@@ -526,34 +723,42 @@ def train_expert(name, steps=2000, lr=3e-4, seq_len=128, batch_size=8,
 
     except (KeyboardInterrupt, SystemExit):
         if not completed:
-            with open(log_path, "a") as lf:
-                lf.write(f"# [{time.strftime('%Y-%m-%d %H:%M:%S')}] STOPPED by signal at step {step}\n")
+            try:
+                with open(log_path, "a") as lf:
+                    lf.write(f"# [{time.strftime('%Y-%m-%d %H:%M:%S')}] STOPPED by signal at step {step}\n")
+            except OSError:
+                pass
         raise
     else:
         completed = True
     finally:
-        try:
-            model.save(model_path)
-            checkpoint_saved = True
-        except Exception as e:
+        if save_on_exit and model is not None:
+            try:
+                model.save(model_path)
+                checkpoint_saved = True
+            except Exception as e:
+                try:
+                    with open(log_path, "a") as lf:
+                        lf.write(f"# [{time.strftime('%Y-%m-%d %H:%M:%S')}] SAVE FAILED: {e}\n")
+                except Exception:
+                    pass
+                print(f"[ERROR] Failed to save model: {e}")
+        release_lock(name, lock_fd)
+        if interrupted or completed:
             try:
                 with open(log_path, "a") as lf:
-                    lf.write(f"# [{time.strftime('%Y-%m-%d %H:%M:%S')}] SAVE FAILED: {e}\n")
-            except Exception:
+                    tail = f" (NaN steps: {nan_steps})" if nan_steps else ""
+                    lf.write(f"# [{time.strftime('%Y-%m-%d %H:%M:%S')}] FINISH at step {step}{tail}\n")
+            except OSError:
                 pass
-            print(f"[ERROR] Failed to save model: {e}")
-        remove_lock(name)
-        if interrupted or completed:
-            with open(log_path, "a") as lf:
-                tail = f" (NaN steps: {nan_steps})" if nan_steps else ""
-                lf.write(f"# [{time.strftime('%Y-%m-%d %H:%M:%S')}] FINISH at step {step}{tail}\n")
         if completed and push_every and checkpoint_saved:
             git_push(name, step)
         console.finish()
 
     elapsed = time.time() - start
+    final_loss = np.mean(losses[-100:]) if losses else float('nan')
     print(f"\nDone. Expert '{name}' saved to {model_path}")
-    print(f"Time: {elapsed:.1f}s | Final loss: {np.mean(losses[-100:]):.4f}")
+    print(f"Time: {elapsed:.1f}s | Final loss: {final_loss:.4f}")
 
 
 if __name__ == '__main__':

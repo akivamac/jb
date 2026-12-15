@@ -5,6 +5,7 @@ Converts facts, stories, rules, and coding knowledge into plain text.
 
 import json
 import os
+import tempfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MJ_BRAIN = os.environ.get('JOE_BRAIN', os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data', 'brain'))
@@ -19,8 +20,12 @@ def load_json(name):
         return json.load(f)
 
 
-def extract_text():
+def extract_text(errors=None):
     lines = []
+
+    def note_error(message):
+        if errors is not None:
+            errors.append(message)
 
     # Knowledge facts
     try:
@@ -36,6 +41,7 @@ def extract_text():
         print(f"Knowledge: {len(lines)} facts")
     except Exception as e:
         print(f"knowledge.json: {e}")
+        note_error(f"knowledge.json: {e}")
 
     prev = len(lines)
 
@@ -53,6 +59,7 @@ def extract_text():
         print(f"Coding: {len(lines) - prev} facts")
     except Exception as e:
         print(f"coding.json: {e}")
+        note_error(f"coding.json: {e}")
 
     prev = len(lines)
 
@@ -71,6 +78,7 @@ def extract_text():
         print(f"Rules: {len(lines) - prev} entries")
     except Exception as e:
         print(f"rules.json: {e}")
+        note_error(f"rules.json: {e}")
 
     prev = len(lines)
 
@@ -85,6 +93,7 @@ def extract_text():
         print(f"Templates: {len(lines) - prev} entries")
     except Exception as e:
         print(f"templates.json: {e}")
+        note_error(f"templates.json: {e}")
 
     prev = len(lines)
 
@@ -100,6 +109,7 @@ def extract_text():
         print(f"Math tutorials: {len(lines) - prev} entries")
     except Exception as e:
         print(f"mathTutorials.json: {e}")
+        note_error(f"mathTutorials.json: {e}")
 
     prev = len(lines)
 
@@ -115,12 +125,14 @@ def extract_text():
         print(f"Science tutorials: {len(lines) - prev} entries")
     except Exception as e:
         print(f"scienceTutorials.json: {e}")
+        note_error(f"scienceTutorials.json: {e}")
 
     return lines
 
 
 def main():
-    lines = extract_text()
+    errors = []
+    lines = extract_text(errors)
 
     # Include generated conversations
     convos_path = os.path.join(REPO, 'data', 'conversations.txt')
@@ -129,16 +141,35 @@ def main():
     if os.path.exists(convos_path):
         with open(convos_path) as f:
             convos_text = f.read().strip()
-        convos_lines = [l for l in convos_text.split('\n') if l.strip()]
+        convos_lines = convos_text.splitlines() if convos_text else []
+        if convos_lines and lines:
+            lines.append('')
         lines.extend(convos_lines)
-        print(f"Conversations: {len(convos_lines)} lines")
+        print(f"Conversations: {sum(1 for l in convos_lines if l.strip())} lines")
+
+    if errors:
+        raise RuntimeError(
+            "Failed to load training sources (output not written): " + "; ".join(errors)
+        )
+    if not any(line.strip() for line in lines):
+        raise ValueError("No training data generated")
 
     text = '\n'.join(lines)
-    os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    with open(OUT, 'w') as f:
-        f.write(text)
-    if len(lines) == 0:
-        raise ValueError("No training data generated")
+    out_dir = os.path.dirname(OUT) or '.'
+    os.makedirs(out_dir, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix='.train.', suffix='.tmp', dir=out_dir)
+    try:
+        with os.fdopen(fd, 'w') as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, OUT)
+    except Exception:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
     print(f"\nTotal: {len(lines)} lines, {len(text):,} characters")
     print(f"Saved to {OUT}")
 

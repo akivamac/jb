@@ -34,6 +34,10 @@ def _context_parts(lines, block_number):
         raise ValueError(f"Block {block_number}: expected one prev: section followed by one train: section")
 
     prev_index, train_index = markers[0][0], markers[1][0]
+    if prev_index != 0:
+        raise ValueError(
+            f"Block {block_number}: content before prev: marker is not allowed"
+        )
     prev_lines = lines[prev_index + 1:train_index]
     train_lines = lines[train_index + 1:]
     if not prev_lines or not train_lines:

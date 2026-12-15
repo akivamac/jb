@@ -5,6 +5,7 @@ import numpy as np
 from corpus import encode_training_data
 from model import JoeBrain
 from tokenizer import Tokenizer
+from train_expert import build_conversation_groups
 
 
 class EncodeTrainingDataTests(unittest.TestCase):
@@ -105,6 +106,67 @@ class EncodeTrainingDataTests(unittest.TestCase):
                 self.tokenizer,
                 "prev: Earlier answer\ntrain:\nUser: Correct it.\nJoe: Sorry.",
             )
+
+    def test_content_before_prev_marker_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "before prev: marker"):
+            encode_training_data(
+                self.tokenizer,
+                "Stray heading\nprev:\nJoe: Earlier answer.\n"
+                "train:\nUser: Correct it.\nJoe: Sorry.",
+            )
+
+    def _conversation_tokenizer(self):
+        tokenizer = Tokenizer()
+        tokenizer.build(
+            "User: hi\nJoe: hello\nUser: next\nJoe: bye\n"
+            "prev:\nJoe: wrong answer\ntrain:\n"
+            "User: correct it\nJoe: correction\n"
+        )
+        return tokenizer
+
+    def test_conversation_groups_preserve_lines_and_separate_blocks(self):
+        tok = self._conversation_tokenizer()
+        blocks = [
+            ["User: hi", "Joe: hello"],
+            ["User: next", "Joe: bye"],
+        ]
+        groups = build_conversation_groups(tok, blocks, window=2)
+        self.assertEqual(len(groups), 1)
+        tokens, mask = groups[0]
+        self.assertEqual(
+            tok.decode(tokens),
+            "User: hi\nJoe: hello\n\nUser: next\nJoe: bye",
+        )
+        self.assertTrue(np.all(mask == 1))
+
+    def test_conversation_groups_keep_context_masks(self):
+        tok = self._conversation_tokenizer()
+        blocks = [
+            ["User: hi", "Joe: hello"],
+            [
+                "prev:", "Joe: wrong answer", "train:",
+                "User: correct it", "Joe: correction",
+            ],
+        ]
+        groups = build_conversation_groups(tok, blocks, window=2)
+        tokens, mask = groups[0]
+        decoded = tok.decode(tokens)
+        self.assertIn("User: hi\nJoe: hello\n\nprev:\nJoe: wrong answer\ntrain:\n", decoded)
+        legacy_len = len(tok.encode("User: hi\nJoe: hello"))
+        separator_len = len(tok.encode("\n\n"))
+        context_prefix_len = len(tok.encode(
+            "prev:\nJoe: wrong answer\ntrain:\n"
+        ))
+        self.assertTrue(np.all(mask[:legacy_len] == 1))
+        self.assertTrue(np.all(
+            mask[legacy_len:legacy_len + separator_len] == 0
+        ))
+        self.assertTrue(np.all(
+            mask[legacy_len + separator_len:legacy_len + separator_len + context_prefix_len] == 0
+        ))
+        self.assertTrue(np.all(
+            mask[legacy_len + separator_len + context_prefix_len:] == 1
+        ))
 
     def test_loss_mask_ignores_context_targets_and_gradients(self):
         model = JoeBrain(
