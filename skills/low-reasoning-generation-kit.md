@@ -1,75 +1,89 @@
 # Low-Reasoning Generation Kit
 
-Use this skill when generating candidate training data with a low-reasoning model (for example, a smaller or fast model used through an API). The goal is to get narrow, correct candidates that can pass the normal review pipeline.
+Use this skill when generating candidate training data with a low-reasoning model (for example Qwen3.5 35B A3B used through an API). The goal is small, correct candidate batches that pass the normal review pipeline.
 
 ## Purpose
-- Produce small batches of candidate `User:`/`Joe:` pairs for one expert and one narrow topic.
-- Prefer simple, checkable patterns over broad or creative tasks.
-- Output is candidate data only; it must go through the mandatory dirty-data review pipeline before any training file is touched.
+- Produce narrow candidate `User:`/`Joe:` pairs for one expert and one topic pattern.
+- Optimize for checkability, not creativity. One pattern per batch.
+- Output is candidate data only. It must go through the dirty-data review pipeline before any training file is touched.
 
-## Required inputs (minimum useful context)
-Provide only what the model needs:
-- **Target expert** name (e.g., `python`).
-- **Exact topic/scope** (one narrow behavior or pattern).
-- **Exact deliverable**: count of complete pairs, what counts as one pair, and any multi-turn split.
-- **Output format**: `User: ...` / `Joe: ...`, no blank lines, separators as newline only.
-- **Constraints**: audience/level, line limits, factual/safety limits, "do not guess" rules.
-- **2-3 concrete positive examples** in the target format (short).
-- **2-3 negative examples / avoid list** (what not to produce).
+## When this fits
+- Good: rule-based syntax/format fixes, small API usage patterns, short debugging explanations, guided Markdown/code formatting.
+- Bad: broad "cover Python", open-ended design advice, mixed topics, long multi-step reasoning tasks.
 
-If the topic depends on existing style, include a tiny sample of approved-format lines from that expert (a few pairs max), not whole training files.
+## Required inputs (minimum context bundle)
+Provide only these items, in this order:
+1. **Filled brief** based on `data/experts/GENERATION_BRIEF_TEMPLATE.md` (aligned with `data/experts/BRIEF_WRITING_STANDARDS.md`).
+2. **2-3 positive examples** in exact target format (short, same pattern as the batch).
+3. **2-3 negative/avoid examples** (short; show the mistake and why to avoid it).
+4. **Tiny format sample** from the target expert (2-5 existing approved-format pairs) only when style/format is unclear.
+5. **Batch instruction**: "Generate only batch X of Y: pairs START-END of TOTAL. Stop after this batch."
 
-## Standard file bundle to provide
-Give the generator a small bundle, not the repo:
-1. **Filled generation brief** (use `data/experts/GENERATION_BRIEF_TEMPLATE.md`, aligned with `data/experts/BRIEF_WRITING_STANDARDS.md`).
-2. **Format sample**: 2-5 existing approved-format pairs from the target expert (or a minimal synthetic sample if none are safe to share).
-3. **Topic constraints note** (only if needed): short facts/rules the model must follow.
-4. **This task's batch instruction**: "Generate only batch N of M, pairs X-Y, and stop."
+Do not include: whole repo, long docs, unrelated code, full corpora/logs, secrets, `.env.local`, or `data/api_key`.
 
-Do not include unrelated code, full logs, whole corpora, secrets, or `.env.local` / `data/api_key`.
+## Prompt assembly rules (for low-reasoning models)
+- Keep the brief self-contained; the model should not need to infer missing rules.
+- Use one narrow pattern per batch. Split mixed patterns into separate batches/briefs.
+- Put hard rules before examples. Use bullets and numbers, not long prose.
+- Repeat the exact output shape near the end of the brief.
+- Prefer 25-50 pairs per batch. Use 10-20 if the model drifts or makes format errors.
+- Never ask for "as many as you can" or broad coverage.
 
-## Brief structure rules (low-reasoning friendly)
-- Start with the required first line from `BRIEF_WRITING_STANDARDS.md`: expert, exact count, content type, topic.
-- Keep one topic per brief/batch. Split mixed topics into separate briefs.
-- Use short, checkable rules. Prefer bullets over paragraphs.
-- State what is in scope and out of scope.
-- Define the exact output shape (one-turn only, or explicit multi-turn rules). For low-reasoning generation, prefer one-turn pairs unless multi-turn is required.
-- Set hard limits: max pairs per batch, max question/answer lines, no blank lines.
-- Require complete markup/syntax in `User:` and `train:` targets.
-- For `prev:`/`train:` blocks, state explicitly that only `train:` pairs count and `prev:` is context only.
-- Require every answer to end with a brief, relevant follow-up question (project convention).
+## Format rules (must match repo/corpus)
+- Corpus format is `User: ...` then `Joe: ...` lines.
+- Separate complete blocks with one blank line. **No blank lines inside a block** (including inside code fences or multi-line answers). A blank line ends the block.
+- For `prev:`/`train:` context blocks: use standalone `prev:` and `train:` lines inside one block; keep `prev:` minimal; only `train:` pairs count as deliverable pairs.
+- Keep quotes/brackets/fences/tags balanced in `User:` and `train:` targets. Unclosed syntax is allowed only in explicitly marked `prev:` context when the task is to correct it.
+- Every `Joe:` answer ends with a brief, relevant follow-up question.
+- Output only corpus blocks: no preamble, no commentary, no numbering, no markdown headings, no outer code fence.
+
+Exact shape (two blocks separated by one blank line):
+```text
+User: Why does `print("hello')` fail?
+Joe: The string starts with a double quote but ends with a single quote, so Python cannot match the delimiters. Use matching quotes, like `print("hello")`. What broken line are you looking at?
+
+User: What is wrong with `print("hi"`?
+Joe: It is missing the closing parenthesis and has an unclosed string. The fixed line is `print("hi")`. Do you want another example with brackets?
+```
 
 ## Batching and size limits
-- Generate at most 300 complete pairs per append/batch; smaller is better for low-reasoning models (e.g., 25-50 pairs).
-- Split large requests into numbered batches with explicit ranges (e.g., 1-50, 51-100).
+- Hard cap: at most 300 complete pairs per append/batch.
+- Default for low-reasoning: 25-50 pairs per batch; 10-20 for fragile formats (multi-line code, corrections).
 - Count complete `User:`/`Joe:` pairs, not text lines. Each multi-turn turn counts as one pair.
-- Keep questions <= 5 lines and answers <= 11 lines where practical; 15 max for a genuinely long answer.
-- No blank lines in candidate content.
-- If quality drops, stop and reduce batch size or narrow scope; do not push through with sloppy output.
+- Prefer one-turn pairs. Use multi-turn only when requested; max 4 turns per multi-turn block and shorter answers.
+- Target: question <= 5 lines, answer <= 11 lines (15 max only when genuinely needed).
+
+## Pre-flight checklist (before generation)
+- [ ] Brief first line names expert, exact count, content type, and one narrow topic.
+- [ ] Scope is one pattern; out-of-scope items are listed.
+- [ ] Batch size/count/range are explicit.
+- [ ] Format rules include "blank line separates blocks; no blank lines inside blocks".
+- [ ] 2-3 positive and 2-3 avoid examples are included.
+- [ ] Constraints say "no invented APIs/facts/outputs" and "end with brief follow-up question".
+- [ ] Output target is `data/experts/<expert>/dirty-data.txt` (review required), not `*_train.txt`.
 
 ## Quality checks (before staging/review)
-- **Format**: every block is valid `User:` / `Joe:` dialogue; no blank lines; no missing `Joe:` response.
-- **Count**: pair count matches the requested batch exactly.
-- **Scope**: every pair teaches the requested topic; no off-topic drift.
-- **Correctness**: answers are technically correct for the stated language/version/context; no invented APIs, outputs, or facts.
-- **Completeness**: quotes/brackets/fences/tags are balanced in `User:` and `train:` targets; no truncated answers.
-- **Variety**: meaningful variation, not repetitive paraphrases.
-- **Safety/pipeline**: candidates are written to `data/experts/<expert>/dirty-data.txt` for review; no direct write to `*_train.txt`.
+- **Format**: valid `User:`/`Joe:` blocks; no blank lines inside blocks; no missing `Joe:`; block separator is one blank line.
+- **Count**: exact requested pair count for this batch.
+- **Scope**: every pair matches the requested pattern; no drift.
+- **Correctness**: technically correct for stated language/version/context; no invented APIs, outputs, or facts.
+- **Completeness**: balanced quotes/brackets/fences/tags in `User:` and `train:`; no truncated answers.
+- **Variety**: meaningfully different cases, not paraphrases of the same example.
+- **Pipeline**: candidates staged in `data/experts/<expert>/dirty-data.txt`; reviewed before any merge into `*_train.txt`.
 
-## Example use case (good fit)
-Simple Python expert syntax patterns:
-- Topic: closing opened quotes/brackets/strings and basic Python formatting rules.
-- Why it fits: narrow, rule-based, easy to verify, low ambiguity.
-- Positive example shape: user shows a broken snippet (`print("hi`) and asks what is wrong; Joe explains the missing quote/bracket, shows the fixed line, gives one short rule, and ends with a brief follow-up question.
-- Negative: do not ask for complex algorithms, library trivia, or subjective style debates in the same batch.
+## Good example use case
+Simple Python syntax-fix pattern:
+- Topic: missing closing quote/bracket/parenthesis in one-line Python snippets.
+- Why it fits: narrow, rule-based, easy to verify.
+- Positive pattern: user shows broken snippet and asks what's wrong; Joe names the missing symbol, shows the fixed line, gives one short rule, ends with a brief follow-up question.
+- Avoid in same batch: algorithms, library trivia, style debates, multi-file projects.
 
 ## Do not do this
-- Do not give too much context (whole repo, long docs, many unrelated examples). It overwhelms low-reasoning models and causes drift.
-- Do not use vague asks ("make some Python data", "be creative", "cover everything"). Give one narrow target.
-- Do not invent facts, APIs, outputs, benchmarks, or "tested" results. If uncertain, the brief must require an explicit uncertainty/caveat pattern.
-- Do not bypass the dirty-data review pipeline. AI/human-created candidates go to `data/experts/<expert>/dirty-data.txt`, are cleaned/reviewed, then only approved blocks may be merged into `*_train.txt`.
+- Do not give the model the whole repo or large unrelated context.
+- Do not use vague asks ("make some Python data", "cover everything", "be creative").
+- Do not mix topics/formats/difficulty in one batch.
+- Do not ask for huge one-shot outputs.
+- Do not invent facts, APIs, execution results, or "tested" claims.
 - Do not write unreviewed candidates directly to `*_train.txt`.
 - Do not use scripts to invent training questions or answers.
-- Do not mix multiple topics, formats, or difficulty levels in one small batch.
-- Do not ask for huge one-shot outputs; split into batches.
 - Do not include secrets or inspect `.env.local` / `data/api_key`.

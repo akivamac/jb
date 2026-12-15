@@ -21,9 +21,9 @@ from urllib.request import urlopen
 REPO = Path(__file__).resolve().parent
 EXPERTS_DIR = REPO / "data" / "experts"
 DEFAULT_MODEL = "opencode/big-pickle"
-FALLBACK_MODEL = "opencode/deepseek-v4.1-flash-free"
-TARGET_APPEND_LINES = 500
-HARD_APPEND_LINES = 550
+DEFAULT_FALLBACK_MODEL = "opencode/deepseek-v4.1-flash-free"
+DEFAULT_TARGET_APPEND_LINES = 200
+DEFAULT_HARD_APPEND_LINES = 260
 
 USAGE_WAIT_SCHEDULE = [
     60,
@@ -33,7 +33,12 @@ USAGE_WAIT_SCHEDULE = [
 
 TRANSIENT_WAIT_SCHEDULE = [60, 5 * 60, 15 * 60, 30 * 60, 60 * 60]
 LOCAL_ENV_FILE = REPO / ".env.local"
-LOCAL_ENV_KEYS = {"OPENCODE_API_KEY", "OPENCODE_BASE_URL", "OPENCODE_MODEL"}
+LOCAL_ENV_KEYS = {
+    "OPENCODE_API_KEY",
+    "OPENCODE_BASE_URL",
+    "OPENCODE_MODEL",
+    "OPENCODE_FALLBACK_MODEL",
+}
 LOCAL_ENV_VALUES = {}
 STATUS_LABELS = {
     "api_error": "API error",
@@ -320,9 +325,12 @@ class EnterRetryQueue:
 
 
 class AppendParser:
-    def __init__(self, dirty_path, worker_name):
+    def __init__(self, dirty_path, worker_name, target_lines=DEFAULT_TARGET_APPEND_LINES,
+                 hard_lines=DEFAULT_HARD_APPEND_LINES):
         self.dirty_path = dirty_path
         self.worker_name = worker_name
+        self.target_lines = target_lines
+        self.hard_lines = hard_lines
         self.inside = False
         self.buffer = []
         self.pending_line = ""
@@ -429,15 +437,15 @@ class AppendParser:
             self.line_count += 1
             self.buffer.append(self.pending_line.rstrip("\r\n"))
             self.pending_line = parts[index]
-            if self.line_count == TARGET_APPEND_LINES:
+            if self.line_count == self.target_lines:
                 print_status(
                     "streaming",
-                    f"{self.worker_name} reached {TARGET_APPEND_LINES} lines",
+                    f"{self.worker_name} reached {self.target_lines} lines",
                 )
-            if self.line_count >= HARD_APPEND_LINES:
+            if self.line_count >= self.hard_lines:
                 print_status(
                     "append_cutoff",
-                    f"{self.worker_name} reached {HARD_APPEND_LINES} lines",
+                    f"{self.worker_name} reached {self.hard_lines} lines",
                 )
                 raise AppendCutoff
         if parts and len(parts) == 1:
@@ -487,6 +495,12 @@ class DirtyDataRunner:
         self.enter_queue = enter_queue
         self.api_key = os.environ.get("OPENCODE_API_KEY", "").strip()
         self.model = args.model or os.environ.get("OPENCODE_MODEL", DEFAULT_MODEL)
+        self.fallback_model = (
+            getattr(args, "fallback_model", None)
+            or os.environ.get("OPENCODE_FALLBACK_MODEL", DEFAULT_FALLBACK_MODEL)
+        )
+        self.target_append_lines = getattr(args, "target_lines", DEFAULT_TARGET_APPEND_LINES)
+        self.hard_append_lines = getattr(args, "hard_lines", DEFAULT_HARD_APPEND_LINES)
         self.cli_path = None
         self.usage_attempt = 0
         self.transient_attempt = 0
@@ -529,9 +543,21 @@ class DirtyDataRunner:
                 "invalid model",
             )
         )
-        if self.cli_model() != DEFAULT_MODEL or not unavailable:
+        fallback = self.fallback_model
+        if not fallback:
             return False
-        self.model = FALLBACK_MODEL
+        if "/" not in fallback:
+            fallback = f"opencode/{fallback}"
+        current = self.cli_model()
+        if not unavailable or current == fallback:
+            return False
+        previous = self.model
+        self.model = self.fallback_model
+        print_status(
+            "model_fallback",
+            f"{previous} unavailable; switching to {self.model}",
+            4,
+        )
         return True
 
     def request(self, prompt, on_content=None):
@@ -682,7 +708,12 @@ class DirtyDataRunner:
     def generate_worker(self, brief_path, expert, cli_path):
         dirty_path = EXPERTS_DIR / expert / "dirty-data.txt"
         brief_text = brief_path.read_text(encoding="utf-8")
-        parser = AppendParser(dirty_path, f"{expert}:{brief_path.name}")
+        parser = AppendParser(
+            dirty_path,
+            f"{expert}:{brief_path.name}",
+            target_lines=self.target_append_lines,
+            hard_lines=self.hard_append_lines,
+        )
         attempts = 0
         needs_retry = False
         while True:
@@ -691,15 +722,16 @@ class DirtyDataRunner:
                 f"You are creating candidates for the {expert} expert.\n\n"
                 "Follow this training brief exactly:\n\n"
                 f"{brief_text}\n\n"
-                "Repository output rules:\n"
-                "- Write candidates only inside <append>...</append>.\n"
-                "- Use exactly the corpus format: User: ... followed by Joe: ....\n"
-                "- Separate complete blocks with blank lines.\n"
-                "- Use no more than 500 lines per append.\n"
-                "- Stop the append before 550 lines. An incomplete tail is discarded.\n"
+                "Repository output rules (strict):\n"
+                "- Output candidates only inside <append>...</append>.\n"
+                "- Use exact corpus format: 'User: ...' then 'Joe: ...'.\n"
+                "- Separate complete blocks with one blank line.\n"
+                f"- Keep this append small: target <= {self.target_append_lines} lines; "
+                f"hard stop before {self.hard_append_lines} lines (incomplete tail is discarded).\n"
+                "- No extra prose inside append tags. No markdown fences around the corpus.\n"
                 "- Never claim to write *_train.txt or create review verdicts.\n"
-                "- Plaintext outside append tags may be status; it will not be saved.\n"
-                "- Finish this brief's complete deliverable, then end the response.\n"
+                "- If unsure, follow the brief literally; do not invent facts.\n"
+                "- Finish the brief's deliverable for this batch, then end.\n"
             )
             print_status(
                 "opening_request",
@@ -741,16 +773,12 @@ class DirtyDataRunner:
                 print_status("streaming", f"{expert} / {brief_path.name} - continuing", 2)
                 continue
             except ApiError as exc:
+                detail = self.redact(exc.detail)
                 if self.switch_to_fallback_model(exc):
                     print_status(
                         "api_error",
-                        f"{expert} / {brief_path.name} - {self.redact(exc.detail)}",
+                        f"{expert} / {brief_path.name} - {detail}",
                         3,
-                    )
-                    print_status(
-                        "model_fallback",
-                        "Big Pickle unavailable; switching to DeepSeek V4.1 Flash Free",
-                        4,
                     )
                     continue
                 action, wait_seconds = self.retry_for_api_error(
@@ -866,7 +894,14 @@ def build_parser():
     parser.add_argument("--brief", action="append", default=[], help="brief path; repeatable")
     parser.add_argument("--all-briefs", action="store_true")
     parser.add_argument("--expert", action="append", default=[], help="expert name; repeatable")
-    parser.add_argument("--model", default=None)
+    parser.add_argument("--model", default=None,
+                        help="model id (or set OPENCODE_MODEL); default: opencode/big-pickle")
+    parser.add_argument("--fallback-model", default=None,
+                        help="fallback model if primary unavailable (or OPENCODE_FALLBACK_MODEL)")
+    parser.add_argument("--target-lines", type=int, default=DEFAULT_TARGET_APPEND_LINES,
+                        help="target max lines per append (smaller is better for low-reasoning models)")
+    parser.add_argument("--hard-lines", type=int, default=DEFAULT_HARD_APPEND_LINES,
+                        help="hard stop line count per append")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--max-workers", default=None)
     parser.add_argument("--max-cpu-pct", type=float, default=85)
