@@ -1572,17 +1572,18 @@ class TrainingHandler(BaseHTTPRequestHandler):
         if path == '' or path == '/':
             path = 'index.html'
 
-        if path == 'js/markdown.js':
-            filepath = os.path.realpath(os.path.join(BASE, 'js', 'markdown.js'))
-            if not filepath.startswith(os.path.realpath(os.path.join(BASE, 'js')) + os.sep):
-                self.send_response(403)
-                self.end_headers()
-                return
+        static_assets = {
+            'js/markdown.js': (os.path.join(BASE, 'js', 'markdown.js'), 'application/javascript'),
+            'favicon.svg': (os.path.join(BASE, 'favicon.svg'), 'image/svg+xml'),
+        }
+        if path in static_assets:
+            asset_path, content_type = static_assets[path]
+            filepath = os.path.realpath(asset_path)
             try:
                 with open(filepath, 'rb') as f:
                     data = f.read()
                 self.send_response(200)
-                self.send_header('Content-Type', 'application/javascript')
+                self.send_header('Content-Type', content_type)
                 self.send_header('Content-Length', len(data))
                 self.end_headers()
                 self.wfile.write(data)
@@ -2249,6 +2250,9 @@ class TrainingHandler(BaseHTTPRequestHandler):
             reply = ""
             token_count = 0
             start_time = time.time()
+            status_data = json.dumps({'status': 'generating', 'expert': name})
+            self.wfile.write(f'data: {status_data}\n\n'.encode())
+            self.wfile.flush()
 
             def _emit(chunk):
                 nonlocal reply, token_count

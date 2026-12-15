@@ -10,12 +10,50 @@ The server must already be running (python3 server.py).
 
 import json
 import sys
+import threading
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from training_cli import render_markdown_terminal
 
 SERVER = "http://localhost:9090"
+
+
+class ThinkingIndicator:
+    FRAMES = (
+        "     .:.\n    :::::\n     .:.\n     .°:°.",
+        "   •°•\n :: ::\n  •.•",
+    )
+
+    def __init__(self):
+        self.enabled = sys.stdout.isatty()
+        self.stop_event = threading.Event()
+        self.thread = None
+
+    def __enter__(self):
+        if self.enabled:
+            sys.stdout.write("\033[s")
+            self.thread = threading.Thread(target=self._animate, daemon=True)
+            self.thread.start()
+        return self
+
+    def _animate(self):
+        index = 0
+        while not self.stop_event.is_set():
+            sys.stdout.write("\033[u\033[J" + self.FRAMES[index] + "\n")
+            sys.stdout.flush()
+            index = (index + 1) % len(self.FRAMES)
+            self.stop_event.wait(0.65)
+
+    def __exit__(self, _exc_type, _exc_value, _traceback):
+        if self.enabled:
+            self.stop_event.set()
+            if self.thread is not None:
+                self.thread.join()
+            sys.stdout.write("\033[u\033[J")
+            sys.stdout.flush()
+        return False
+
 
 def send_message(msg, history):
     """
@@ -37,25 +75,26 @@ def send_message(msg, history):
     )
     chunks = []
     try:
-        with urlopen(request, timeout=60) as response:
-            for raw_line in response:
-                line = raw_line.decode("utf-8", errors="replace").strip()
-                if not line.startswith("data:"):
-                    continue
-                try:
-                    data = json.loads(line[5:].strip())
-                except json.JSONDecodeError:
-                    continue
-                if not isinstance(data, dict):
-                    continue
-                if data.get("error"):
-                    print(f"\n⚠️  Error from server: {data['error']}\n")
-                    return ""
-                if "char" in data:
-                    chunks.append(data["char"])
-                elif data.get("done"):
-                    chunks = [data.get("reply", "".join(chunks))]
-                    break
+        with ThinkingIndicator():
+            with urlopen(request, timeout=60) as response:
+                for raw_line in response:
+                    line = raw_line.decode("utf-8", errors="replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    try:
+                        data = json.loads(line[5:].strip())
+                    except json.JSONDecodeError:
+                        continue
+                    if not isinstance(data, dict):
+                        continue
+                    if data.get("error"):
+                        print(f"\n⚠️  Error from server: {data['error']}\n")
+                        return ""
+                    if "char" in data:
+                        chunks.append(data["char"])
+                    elif data.get("done"):
+                        chunks = [data.get("reply", "".join(chunks))]
+                        break
     except (HTTPError, URLError, TimeoutError, OSError) as e:
         print(f"\n⚠️  Error communicating with server: {e}\n")
         return ""
@@ -69,8 +108,9 @@ def send_message(msg, history):
 def main():
     print()
     print("   •°•")
-    print("√ :: ::———————  Joe Brain")
-    print("   •.•")
+    print(" :: ::")
+    print("  •.•")
+    print("Joe Brain")
     print()
     print("Type your message and press Enter.  Type 'quit' or Ctrl‑C to exit.\n")
 

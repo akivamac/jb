@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>JoeBrain Training Dashboard</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%230969da'/%3E%3Ccircle cx='8' cy='8' r='3' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <style>
 * { margin: 0; padding: 0; box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -62,7 +62,49 @@ body {
   gap: 8px;
 }
 
-.header h1 svg { width: 20px; height: 20px; fill: var(--accent); }
+.header h1 .brand-mark {
+  display: inline-block;
+  box-sizing: content-box;
+  width: 6ch;
+  height: 2.55em;
+  margin: 0;
+  color: var(--accent);
+  font: 5.5px/0.85 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre;
+}
+.joe-thinking-mark {
+  display: block;
+  box-sizing: content-box;
+  width: 6ch;
+  height: 4em;
+  padding: 3px 4px;
+  margin: 0;
+  color: #111;
+  background: #fff;
+  border-radius: 4px;
+  font: 11px/0.9 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre;
+  text-align: left;
+}
+.detail-tok-s .joe-thinking-mark {
+  display: inline-block;
+  margin-left: 4px;
+  vertical-align: middle;
+}
+@keyframes mark-spin {
+  to { transform: rotate(360deg); }
+}
+body.model-generating .brand-mark,
+body.model-generating .joe-thinking-mark {
+  animation: mark-spin 2.4s linear infinite;
+  transform-origin: center;
+}
+@media (prefers-reduced-motion: reduce) {
+  body.model-generating .brand-mark,
+  body.model-generating .joe-thinking-mark {
+    animation: none;
+  }
+}
 
 .header-right {
   display: flex;
@@ -1331,7 +1373,9 @@ details.panel > summary .feat-badge {
 <div class="header">
     <a href="index.html" style="color:var(--text-dim);font-size:13px;text-decoration:none;margin-right:8px">← Dashboard</a>
   <h1>
-    <svg viewBox="0 0 16 16"><path d="M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Zm7-3.25v2.992l2.028.812a.75.75 0 0 1-.557 1.392l-2.5-1A.751.751 0 0 1 7 8.25v-3.5a.75.75 0 0 1 1.5 0Z"/></svg>
+    <pre class="brand-mark" aria-hidden="true">   •°•
+ :: ::
+  •.•</pre>
     JoeBrain Training Dashboard
   </h1>
   <div class="header-right">
@@ -3088,11 +3132,40 @@ function closeDetail() {
 // --- Test chat ---
 
 let testChatReader = null;
+let testChatAbortController = null;
 let testChatStreamRaf = null;
 let testChatStopped = false;
 let testSession = [];  // {role:'user'|'joe', content} multi-turn history (feat 12)
 const TEST_PARAMS_KEY = 'joebrain_test_params';
 let testParams = initTestParams();
+
+function animateBrandLogo() {
+  const logos = [...document.querySelectorAll('.brand-mark')];
+  const originalFrames = logos.map(logo => logo.textContent);
+  const frames = [
+    ['   •°•', ' :: ::', '  •.•'].join('\n'),
+    ['   °••', ' :: ::', '  •.•'].join('\n'),
+    ['  •.•', ' :: ::', '   •°•'].join('\n'),
+    [' :: ::', '  •.•', '   •°•'].join('\n'),
+    ['  •°•', '  •.•', ' :: ::'].join('\n'),
+  ];
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return () => {};
+
+  document.body.classList.add('model-generating');
+  let frame = 0;
+  const timer = setInterval(() => {
+    frame = (frame + 1) % frames.length;
+    logos.forEach(logo => { logo.textContent = frames[frame]; });
+  }, 520);
+  let stopped = false;
+  return () => {
+    if (stopped) return;
+    stopped = true;
+    clearInterval(timer);
+    document.body.classList.remove('model-generating');
+    logos.forEach((logo, i) => { logo.textContent = originalFrames[i]; });
+  };
+}
 
 function initTestParams() {
   const def = { temp: 1.0, top_k: 40, max_new: 150, window: 4, mt: false };
@@ -3146,8 +3219,33 @@ async function sendTestChat() {
   const stopBtn = document.getElementById('test-stop-btn');
   const inputEl = document.getElementById('test-input');
   const tokEl = document.getElementById('test-tok-s');
+  const requestStartedAt = performance.now();
+  let ttft = null;
+  const stopLogoAnimation = animateBrandLogo();
+  const thinkingFrames = [
+    [' .:.', ':::::', ' .:.', '.°:°.'].join('\n'),
+    ['   •°•', ' :: ::', '  •.•'].join('\n'),
+  ];
+  const thinkingMark = document.createElement('pre');
+  thinkingMark.className = 'joe-thinking-mark';
+  thinkingMark.setAttribute('aria-label', 'Joe is thinking');
+  let thinkingFrame = 0;
+  thinkingMark.textContent = thinkingFrames[thinkingFrame];
+  const thinkingTimer = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? null : setInterval(() => {
+    thinkingFrame = (thinkingFrame + 1) % thinkingFrames.length;
+    thinkingMark.textContent = thinkingFrames[thinkingFrame];
+  }, 480);
+  const requestController = new AbortController();
+  testChatAbortController = requestController;
+  let timedOut = false;
+  const requestTimeout = setTimeout(() => {
+    timedOut = true;
+    requestController.abort();
+  }, 120000);
   responseEl.textContent = '';
-  if (tokEl) tokEl.textContent = '';
+  if (tokEl) {
+    tokEl.replaceChildren(document.createTextNode('TTFT: '), thinkingMark);
+  }
   sendBtn.disabled = true;
   stopBtn.style.display = '';
   inputEl.value = '';
@@ -3159,6 +3257,7 @@ async function sendTestChat() {
   let done = false;
   const render = () => {
     rafPending = false;
+    clearInterval(thinkingTimer);
     responseEl.innerHTML = JoeMarkdown.render(streamed, {streaming: true}) + '<span class="stream-cursor"></span>';
     responseEl.scrollTop = responseEl.scrollHeight;
   };
@@ -3172,10 +3271,13 @@ async function sendTestChat() {
   const finish = (note) => {
     if (done) return;
     done = true;
+    stopLogoAnimation();
+    clearInterval(thinkingTimer);
     if (testChatStreamRaf) { cancelAnimationFrame(testChatStreamRaf); testChatStreamRaf = null; }
     rafPending = false;
     if (note) {
       responseEl.innerHTML = JoeMarkdown.render(streamed) + ` <span class="placeholder">${note}</span>`;
+      if (tokEl && ttft === null) tokEl.textContent = 'TTFT: unavailable';
     } else {
       responseEl.innerHTML = JoeMarkdown.render(streamed);
     }
@@ -3196,6 +3298,7 @@ async function sendTestChat() {
     const res = await fetch(API + '/api/test', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
+      signal: requestController.signal,
       body: JSON.stringify({
         expert: currentDetailExpert,
         msg: msg,
@@ -3235,15 +3338,30 @@ async function sendTestChat() {
         if (!line.startsWith('data: ')) continue;
         try {
           const data = JSON.parse(line.slice(6));
-          if (data.char !== undefined && data.char !== '') {
+          if (data.status === 'generating') {
+            if (tokEl) tokEl.replaceChildren(
+              document.createTextNode('TTFT: model generating '),
+              thinkingMark
+            );
+          } else if (data.error) {
+            testChatReader = null;
+            finish('· ' + data.error);
+            return;
+          } else if (data.char !== undefined && data.char !== '') {
+            if (ttft === null) {
+              ttft = (performance.now() - requestStartedAt) / 1000;
+              clearInterval(thinkingTimer);
+              stopLogoAnimation();
+            }
             push(data.char);
             if (tokEl && data.tok_s != null) {
-              tokEl.textContent = `⏱ ${data.tok_s} tok/s · ${data.tokens} tok`;
+              tokEl.textContent = `TTFT: ${ttft.toFixed(2)}s · ${data.tok_s} tok/s · ${data.tokens} tok`;
             }
           }
           if (data.done) {
             if (tokEl && data.avg_tok_s != null) {
-              tokEl.textContent = `avg ${data.avg_tok_s} tok/s · ${data.total_tokens} tokens total`;
+              const ttftText = ttft === null ? 'unavailable' : `${ttft.toFixed(2)}s`;
+              tokEl.textContent = `TTFT: ${ttftText} · avg ${data.avg_tok_s} tok/s · ${data.total_tokens} tokens`;
             }
             testChatReader = null;
             finish(null);
@@ -3259,8 +3377,12 @@ async function sendTestChat() {
     finish(null);
   } catch (e) {
     testChatReader = null;
-    finish('· interrupted');
+    finish(timedOut ? '· timed out after 120 seconds' : testChatStopped ? '· stopped' : '· interrupted');
     return;
+  } finally {
+    clearTimeout(requestTimeout);
+    stopLogoAnimation();
+    if (testChatAbortController === requestController) testChatAbortController = null;
   }
   testChatReader = null;
   finish(null);
@@ -3268,6 +3390,7 @@ async function sendTestChat() {
 
 async function stopTestChat() {
   testChatStopped = true;
+  if (testChatAbortController) testChatAbortController.abort();
   const reader = testChatReader;
   testChatReader = null;
   if (reader) {

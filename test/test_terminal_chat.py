@@ -23,6 +23,20 @@ class FakeResponse:
 
 
 class TerminalChatTests(unittest.TestCase):
+    def test_thinking_indicator_alternates_the_selected_shapes(self):
+        thinking, logo = terminal_chat.ThinkingIndicator.FRAMES
+        self.assertEqual(thinking.splitlines(), [
+            "     .:.",
+            "    :::::",
+            "     .:.",
+            "     .°:°.",
+        ])
+        self.assertEqual(logo.splitlines(), [
+            "   •°•",
+            " :: ::",
+            "  •.•",
+        ])
+
     def test_sse_reply_is_rendered_as_markdown(self):
         response = FakeResponse([
             {"char": "**Hello**"},

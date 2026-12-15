@@ -305,7 +305,13 @@ class Handler(BaseHTTPRequestHandler):
         filepath = real
 
         ext = os.path.splitext(filepath)[1]
-        types = {'.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.json': 'application/json'}
+        types = {
+            '.html': 'text/html',
+            '.js': 'application/javascript',
+            '.css': 'text/css',
+            '.json': 'application/json',
+            '.svg': 'image/svg+xml',
+        }
         ctype = types.get(ext, 'application/octet-stream')
 
         with open(filepath, 'rb') as f:
@@ -372,6 +378,13 @@ class Handler(BaseHTTPRequestHandler):
             routed_to = [n for n, _ in selected]
             reply = ''
             try:
+                status_data = json.dumps({
+                    'status': 'generating',
+                    'routed_to': routed_to,
+                })
+                self.wfile.write(f'data: {status_data}\n\n'.encode())
+                self.wfile.flush()
+
                 for ch in gen_func(prompt, max_new):
                     reply += ch
                     msg_data = json.dumps({'char': ch})

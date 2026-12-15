@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Joe Brain</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <style>
     :root {
       --bg: #f5f5f0;
@@ -59,9 +60,12 @@
     }
     .site-logo {
       display: inline-block;
+      box-sizing: content-box;
+      width: 6ch;
+      height: 2.46em;
       margin: 0;
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 0.52rem;
+      font-size: 0.4rem;
       line-height: 0.82;
       white-space: pre;
       font-weight: normal;
@@ -174,14 +178,41 @@
 
     /* Typing indicator */
     .thinking-mark {
-      display: inline-block;
-      min-width: 62px;
-      height: 32px;
+      display: block;
+      box-sizing: content-box;
+      width: 6ch;
+      height: 4em;
+      margin: 0 auto;
+      padding: 3px 4px;
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 0.58rem;
-      line-height: 0.82;
+      font-size: 0.68rem;
+      line-height: 1;
       white-space: pre;
-      color: var(--text-muted);
+      text-align: left;
+      color: #111;
+      background: #fff;
+      border-radius: 4px;
+    }
+    @keyframes mark-spin {
+      to { transform: rotate(360deg); }
+    }
+    body.model-generating .site-logo,
+    body.model-generating .thinking-mark {
+      animation: mark-spin 2.4s linear infinite;
+      transform-origin: center;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      body.model-generating .site-logo,
+      body.model-generating .thinking-mark {
+        animation: none;
+      }
+    }
+    .bubble pre.thinking-mark {
+      margin: 0 auto;
+      padding: 3px 4px;
+      overflow: visible;
+      color: #111;
+      background: #fff;
     }
     .typing-dots span {
       display: inline-block;
@@ -240,7 +271,7 @@
       border: 1px solid var(--border);
       border-radius: var(--radius);
       padding: 8px 10px;
-      font-size: 0.85rem;
+      font-size: 0.68rem;
       cursor: pointer;
       flex-shrink: 0;
       min-width: 0;
@@ -356,7 +387,19 @@
       text-align: center;
       padding: 20px;
     }
-    #welcome h2 { font-size: 1.4rem; color: var(--text); }
+    #welcome h2 {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.6em;
+      font-size: 1.4rem;
+      color: var(--text);
+    }
+    #welcome h2 .site-logo {
+      font-size: 0.5rem;
+      line-height: 0.9;
+      height: 2.7em;
+    }
     #welcome p  { font-size: 0.9rem; max-width: 300px; }
   </style>
 </head>
@@ -366,9 +409,8 @@
   <div id="sidebar-header">
     <span class="logo">
       <pre class="site-logo">   •°•
-√ :: ::———————
-   •.•
-</pre>
+ :: ::
+  •.•</pre>
       <span>Joe Brain</span>
     </span>
   </div>
@@ -400,10 +442,9 @@
 
   <div id="messages">
     <div id="welcome">
-      <h2><pre class="site-logo">   •°•
-√ :: ::———————
-   •.•
-</pre> Joe Brain</h2>
+      <h2><pre class="site-logo" aria-hidden="true">   •°•
+ :: ::
+  •.•</pre><span>Joe Brain</span></h2>
       <p>A tiny neural network trained from scratch. Still learning — be patient with it!</p>
       <p style="font-size:0.7rem;color:#aaa">v13</p>
     </div>
@@ -574,34 +615,48 @@
                      <div class="bubble"><pre class="thinking-mark" aria-label="Joe is thinking"></pre></div>`;
     const mark = div.querySelector('.thinking-mark');
     const thinkingFrames = [
-      `   .:.
-√ :::::———————┐
-   .:.        │
-              ├———————
-   .:.        │
-√ :::::———————┘
-  .°:°.`,
-      `   •°•
-√ :: ::———————
-   •.•
-`,
-      `   .:.
-√ :::::———————┐
-   .:.        │
-              ├———————
-   .:.        │
-√ :::::———————┘
-  .°:°.`,
+      [' .:.', ':::::', ' .:.', '.°:°.'].join('\n'),
+      ['   •°•', ' :: ::', '  •.•'].join('\n'),
+      ['.°:°.', ':::::', ' .:.', ' .:.'].join('\n'),
+      ['  •.•', ' :: ::', '   •°•'].join('\n'),
     ];
     let frame = 0;
     mark.textContent = thinkingFrames[frame];
-    div.thinkingTimer = setInterval(() => {
+    div.thinkingTimer = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? null : setInterval(() => {
       frame = (frame + 1) % thinkingFrames.length;
       mark.textContent = thinkingFrames[frame];
-    }, 650);
+    }, 480);
     messages.appendChild(div);
     messages.scrollTop = messages.scrollHeight;
     return div;
+  }
+
+  function animateSiteLogo() {
+    const logos = [...document.querySelectorAll('.site-logo')];
+    const originalFrames = logos.map(logo => logo.textContent);
+    const frames = [
+      ['   •°•', ' :: ::', '  •.•'].join('\n'),
+      ['   °••', ' :: ::', '  •.•'].join('\n'),
+      ['  •.•', ' :: ::', '   •°•'].join('\n'),
+      [' :: ::', '  •.•', '   •°•'].join('\n'),
+      ['  •°•', '  •.•', ' :: ::'].join('\n'),
+    ];
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return () => {};
+
+    document.body.classList.add('model-generating');
+    let frame = 0;
+    const timer = setInterval(() => {
+      frame = (frame + 1) % frames.length;
+      logos.forEach(logo => { logo.textContent = frames[frame]; });
+    }, 520);
+    let stopped = false;
+    return () => {
+      if (stopped) return;
+      stopped = true;
+      clearInterval(timer);
+      document.body.classList.remove('model-generating');
+      logos.forEach((logo, i) => { logo.textContent = originalFrames[i]; });
+    };
   }
 
   let sending = false;
@@ -620,6 +675,7 @@
     history.push(['user', text]);
 
     const typing = addTyping();
+    const stopSiteLogoAnimation = animateSiteLogo();
 
     const temperature = parseFloat(tempSlider.value);
     const maxNew = parseInt(tokSlider.value);
@@ -627,10 +683,16 @@
 
     let reply = '';
     let routedTo = null;
-    const bubble = document.createElement('div');
-    bubble.className = 'bubble';
-    if (typing.thinkingTimer) clearInterval(typing.thinkingTimer);
-    typing.querySelector('.bubble').replaceWith(bubble);
+    let bubble = null;
+    const ensureReplyBubble = () => {
+      if (bubble) return bubble;
+      bubble = document.createElement('div');
+      bubble.className = 'bubble';
+      stopSiteLogoAnimation();
+      if (typing.thinkingTimer) clearInterval(typing.thinkingTimer);
+      typing.querySelector('.bubble').replaceWith(bubble);
+      return bubble;
+    };
 
     if (history.length >= 2) {
         const prevJoe = history[history.length - 2][1];
@@ -639,13 +701,16 @@
         prevDiv.style.fontSize = '0.8rem';
         prevDiv.style.color = '#999';
         prevDiv.textContent = 'Joe: ' + prevJoe.substring(0, 100) + '...';
-        bubble.parentNode.insertBefore(prevDiv, bubble);
+        typing.insertBefore(prevDiv, typing.querySelector('.bubble'));
     }
 
+    const requestController = new AbortController();
+    const requestTimeout = setTimeout(() => requestController.abort(), 120000);
     try {
       const resp = await fetch('/chat', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
+        signal: requestController.signal,
         body: JSON.stringify({
           msg: text,
           expert: expertSelect.value,
@@ -655,6 +720,11 @@
           top_k: topK
         })
       });
+
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      if (!resp.headers.get('content-type')?.includes('text/event-stream')) {
+        throw new Error('Unexpected response from chat server');
+      }
 
       const reader = resp.body.getReader();
       const decoder = new TextDecoder();
@@ -671,20 +741,31 @@
         for (const line of lines) {
           if (!line.startsWith('data: ')) continue;
           const data = JSON.parse(line.slice(6));
-          if (data.done) {
+          if (data.error) {
+            throw new Error(data.error);
+          } else if (data.status === 'generating') {
+            const label = typing.querySelector('.msg-label');
+            const route = Array.isArray(data.routed_to) && data.routed_to.length
+              ? ` · ${data.routed_to.join(', ')}`
+              : '';
+            if (label) label.textContent = `Joe · generating${route}`;
+            typing.querySelector('.thinking-mark').setAttribute(
+              'aria-label', `Joe's model accepted the request${route}`
+            );
+          } else if (data.done) {
             reply = data.reply;
             routedTo = data.routed_to;
           } else if (data.char !== undefined) {
             reply += data.char;
-            bubble.innerHTML = JoeMarkdown.render(reply, {streaming: true});
+            ensureReplyBubble().innerHTML = JoeMarkdown.render(reply, {streaming: true});
             messages.scrollTop = messages.scrollHeight;
             streamTTSChar(data.char);
           }
         }
       }
 
-      if (!reply) bubble.textContent = '...';
-      else bubble.innerHTML = JoeMarkdown.render(reply);
+      if (!reply) ensureReplyBubble().textContent = '...';
+      else ensureReplyBubble().innerHTML = JoeMarkdown.render(reply);
 
       // Update label with routing info
       if (routedTo && routedTo.length > 0) {
@@ -715,7 +796,13 @@
       }
 
     } catch (e) {
-      bubble.textContent = '[error: ' + e.message + ']';
+      const message = e.name === 'AbortError'
+        ? 'Joe did not respond within 120 seconds.'
+        : e.message;
+      ensureReplyBubble().textContent = '[error: ' + message + ']';
+    } finally {
+      clearTimeout(requestTimeout);
+      stopSiteLogoAnimation();
     }
 
     sending = false;
