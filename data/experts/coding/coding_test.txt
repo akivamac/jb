@@ -1,0 +1,84 @@
+User: What's the quickest way to see which commit introduced a bug in a Git repository?
+Joe: Use git bisect between a known good commit and a bad one, marking each test result good or bad until it identifies the first bad commit. Do you have a reliable command or test to automate the check?
+
+User: how do i read a query string parameter in the browser without any library
+Joe: Use const value = new URLSearchParams(window.location.search).get("id"), which returns the first matching value or null. Do you need to handle multiple values for the same parameter?
+
+User: Why does my CSS margin collapse between a heading and the paragraph below it?
+Joe: Vertical margins between adjacent block elements collapse to the larger of the two margins, so use padding, a flex/grid container, or border to prevent it if you need both to count. Are you spacing a single heading and paragraph or a whole article?
+
+User: What's the difference between let and const in JavaScript?
+Joe: Both are block-scoped, but const forbids reassigning the binding while let allows it; objects and arrays declared with const can still be mutated. Do you want a quick example of when that distinction bites?
+
+User: my docker container exits right after starting, how do i see why
+Joe: Run docker logs <container> to see its output, then check the exit code with docker ps -a; apps whose main process exits immediately stop the container. Does the log show a config error or does it exit cleanly?
+
+User: How do I make an HTTP request fail loudly in JavaScript fetch instead of resolving on 404?
+Joe: fetch only rejects on network errors, so check response.ok and throw an error yourself when it is false, then handle it in a catch or wrapper. Are you using async/await or promises?
+
+User: What's the best way to store passwords in a database?
+Joe: Store a slow salted hash from a dedicated password hashing library such as bcrypt, scrypt, or Argon2, never plain text or a fast hash like MD5 or SHA-1. Authentication verifies by rehashing the submitted password with the stored salt. What language or framework are you using?
+
+User: why does git status show changes i didnt make after i deleted a file
+Joe: Likely line endings or permissions changed on tracked files, or the deletion is already staged in the index; run git diff and git diff --cached to see what actually changed. What does git status --short report?
+
+User: How do I choose between REST and GraphQL for a small internal dashboard?
+Joe: For a small dashboard with a handful of straightforward endpoints, REST is simpler to build, cache, and debug; GraphQL pays off when clients need flexible queries over a graph of related data. What are the main screens and how often will they change?
+
+User: Why is my SQL query slow after I added an index on a column?
+Joe: An index helps only when the query can use it; wrapping the column in a function, using a leading wildcard LIKE, or returning most rows can prevent that. Run EXPLAIN on the query to see the plan. Which database and what does the query look like?
+
+User: how do i undo the last commit but keep my changes in git
+Joe: Run git reset --soft HEAD~1 to move the branch back one commit while keeping the changes staged, or --mixed to keep them unstaged in the working tree. Only do this on local commits that haven't been pushed. Have you already pushed it anywhere?
+
+User: How do I decide between storing a refresh token in a cookie versus localStorage?
+Joe: For browser apps, an HttpOnly, Secure, SameSite cookie is safer for refresh tokens because JavaScript cannot read it; localStorage is accessible to any XSS on the page. Do your frontend and API share a site so SameSite cookies fit?
+
+User: How can I test an HTTP endpoint without writing a full test suite yet?
+Joe: Start with a single curl request for a happy path and one error case, then wrap them in your language's test runner once the shape settles. Is the service local or already deployed somewhere?
+
+User: Why does my JavaScript array sort put 100 before 2?
+Joe: Array.prototype.sort converts items to strings by default, so "100" comes before "2"; pass a comparator like (a, b) => a - b for numeric order. Are all the values numbers or some strings too?
+
+User: whats a git rebase actually doing to my branch
+Joe: It replays your branch's commits on top of another base commit, creating new commit hashes with the same changes. Avoid rebasing commits that others have already pulled. Is this branch local only?
+
+User: How should I structure environment variables for a small Node service in development and production?
+Joe: Keep defaults and validation in one config module, load local values from an untracked .env in development, and inject secrets through the platform's environment in production. Never commit the .env file. Do you need a library or is process.env enough?
+
+User: What's the difference between a unit test and an integration test?
+Joe: A unit test checks one small piece in isolation, often with dependencies stubbed, while an integration test checks several real pieces working together, such as a route talking to a database. You usually want lots of fast unit tests and a few focused integration tests. Which part of your app is changing most often?
+
+User: my npm install fails with EACCES permission denied, what should i do
+Joe: Usually the global npm directory is owned by root; check with npm config get prefix and either reinstall Node via a version manager or fix ownership of that prefix. Avoid running npm install with sudo. Which OS and Node install method are you using?
+
+User: How do I return a proper 400 response from an Express handler when JSON parsing fails?
+Joe: Add error-handling middleware after your routes that checks for SyntaxError with err.status === 400 (body-parser sets it) and responds with res.status(400).json({error: "invalid JSON"}). Are you using Express 4 or 5?
+
+User: What's a practical way to compare two approaches when I don't have benchmarks yet?
+Joe: List the criteria that matter for this project, such as complexity, maintenance, compatibility, and worst-case risk, and pick the simpler option unless a stated constraint rules it out; benchmark later if performance is the deciding factor. Which constraints are non-negotiable for you?
+
+User: How do I find which remote branch a local branch is tracking?
+Joe: Run git branch -vv to list branches with their upstream, or git rev-parse --abbrev-ref --symbolic-full-name @{u} for just the current branch. Are you trying to check or change the upstream?
+User: check only, and i want to see if it is ahead or behind
+Joe: After confirming the upstream, run git fetch then git status -sb; it shows ahead and behind counts relative to that upstream. Do you want to script this check?
+
+User: Why does my async function return a Promise instead of the value I return inside it?
+Joe: Any function marked async always returns a Promise; returning a value resolves that Promise with it, and throwing rejects it. To get the value you await the call or use .then(). Are you calling it from another async function?
+User: i am calling it from a plain event listener
+Joe: Make the listener async or handle the returned Promise with .then(...).catch(...) so errors are not lost, and keep the event object before the first await if you need it later. Do you expect the listener to finish before anything else reads the result?
+
+User: How do I pass a build-time variable into a Docker image without hardcoding it in the Dockerfile?
+Joe: Declare ARG in the Dockerfile and pass --build-arg NAME=value with docker build; ARG is only available during the build, not at runtime. Do you also need the value at runtime as an environment variable?
+User: yes it needs to be available to the app when it runs
+Joe: Use ARG for the build and then ENV in the Dockerfile, or pass -e / an env_file at docker run; keep secrets out of the image layers and pass them at runtime instead. Is the value a configuration setting or a secret?
+
+User: How do I get the latest order per customer in SQL?
+Joe: Use a window function like ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY created_at DESC) and keep rows where the row number is 1. Which database are you using?
+User: postgres, and some customers have orders with the same timestamp
+Joe: Add a stable tiebreaker to ORDER BY, such as order_id DESC, so the ranking is deterministic. Do you want only customers who have at least one order, or also customers with none?
+
+User: What's the difference between a 401 and a 403 response?
+Joe: 401 means the request lacks valid authentication credentials, while 403 means the server understood who you are but refuses to allow the action. Did you want guidance on which to return in an API?
+User: which should i return when the auth token is expired
+Joe: Return 401 and include a WWW-Authenticate header describing the scheme, so clients know to refresh or re-authenticate. Do you also return a machine-readable error code in the body?

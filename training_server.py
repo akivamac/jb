@@ -102,6 +102,8 @@ training = {}       # {name: {"pid": int, "target": int, "start_time": float, "p
 queue = []          # [{"name": str, "params": dict}, ...] ordered waitlist
 max_concurrent = 2  # configurable from UI
 just_stopped = {}   # {name: time.time()} — blocks stop-then-re-adopt race for ~20s
+_wizard_lock = threading.Lock()
+_wizard_jobs = {}   # {job_id: {name, steps, stderr, done, rc, error, started}}
 child_popens = {}   # {pid: Popen} — known children so we can poll()/reap them
 _log_stream_lock = threading.Lock()
 _log_stream_active = 0          # current concurrent /api/logs SSE streams
@@ -1081,6 +1083,26 @@ def parse_target_from_log(log_path):
         return int(m.group(1))
     return None
 
+def parse_push_from_log(log_path):
+    if not os.path.exists(log_path):
+        return None
+    last_match = None
+    with open(log_path, 'rb') as f:
+        f.seek(0, 2)
+        size = f.tell()
+        read_size = min(size, 16384)
+        f.seek(max(0, size - read_size))
+        for line in f.read().decode('utf-8', errors='replace').splitlines():
+            line = line.strip()
+            if line.startswith('#') and ('START:' in line or 'RESUME:' in line):
+                last_match = line
+    if not last_match:
+        return None
+    m = re.search(r'--push\s+(\d+)', last_match)
+    if m:
+        return int(m.group(1))
+    return 0
+
 _model_info_cache = {}
 
 def model_card_metadata(model_path):
@@ -1259,6 +1281,17 @@ def get_expert_info(name, cfg_entry, processes=None, dirty_paths=None):
     )
     info['eta'] = smart_eta(info['step'], info['target'], info['speed'])
     info['paused'] = bool(training.get(name, {}).get('paused', False)) if info['running'] else False
+    push_every = None
+    if name in training:
+        params = training[name].get('params') or {}
+        if 'push' in params:
+            try:
+                push_every = int(params['push'])
+            except (TypeError, ValueError):
+                push_every = None
+    if push_every is None:
+        push_every = parse_push_from_log(log_path)
+    info['push_every'] = int(push_every or 0)
 
     return info
 
@@ -1616,6 +1649,11 @@ class TrainingHandler(BaseHTTPRequestHandler):
 
         if parsed.path == '/api/experts':
             self._handle_experts_list()
+            return
+
+        if parsed.path == '/api/wizard-status':
+            qs = parse_qs(parsed.query)
+            self._handle_wizard_status(qs.get('id', [''])[0].strip())
             return
 
         if parsed.path == '/ping':
@@ -3335,19 +3373,96 @@ class TrainingHandler(BaseHTTPRequestHandler):
                 self._json({'error': 'steps must be >= 1'}, 400); return
             args += ['--steps', str(steps)]
         if force: args += ['--force']
+
+        with _wizard_lock:
+            now = time.time()
+            for jid in list(_wizard_jobs):
+                if _wizard_jobs[jid].get('done') and now - _wizard_jobs[jid].get('started', now) > 3600:
+                    _wizard_jobs.pop(jid, None)
+            if any(not j.get('done') for j in _wizard_jobs.values()):
+                self._json({'error': 'a wizard job is already running'}, 409); return
+            job_id = str(int(now * 1000))
+            while job_id in _wizard_jobs:
+                job_id += '0'
+            job = {
+                'name': new_name,
+                'steps': [],
+                'stderr': '',
+                'done': False,
+                'rc': None,
+                'error': None,
+                'started': now,
+            }
+            _wizard_jobs[job_id] = job
+
         try:
-            r = subprocess.run(args, capture_output=True, text=True, timeout=300)
-            lines = []
-            for ln in r.stdout.strip().splitlines():
-                ln = ln.strip()
-                if ln.startswith('{'):
-                    try: lines.append(json.loads(ln))
-                    except: lines.append({'cmd': ln[:60], 'ok': None})
-            self._json({'ok': True, 'steps': lines, 'rc': r.returncode, 'stderr': r.stderr[-500:]})
-        except subprocess.TimeoutExpired:
-            self._json({'error': 'wizard timed out after 300s'}, 504)
+            proc = subprocess.Popen(
+                args,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding='utf-8',
+                errors='replace',
+                bufsize=1,
+                cwd=BASE,
+            )
         except Exception as e:
+            with _wizard_lock:
+                job['error'] = str(e)[:500]
+                job['done'] = True
             self._json({'error': str(e)[:500]}, 500)
+            return
+
+        def _wizard_reader():
+            stderr_lines = []
+
+            def drain_err(stream):
+                for line in stream:
+                    stderr_lines.append(line.rstrip())
+                    del stderr_lines[:-20]
+
+            err_thread = threading.Thread(target=drain_err, args=(proc.stderr,), daemon=True)
+            err_thread.start()
+            try:
+                for line in proc.stdout:
+                    line = line.strip()
+                    if not line or not line.startswith('{'):
+                        continue
+                    try:
+                        step = json.loads(line)
+                    except Exception:
+                        step = {'cmd': line[:60], 'ok': None}
+                    with _wizard_lock:
+                        job['steps'].append(step)
+            finally:
+                proc.wait()
+                err_thread.join(timeout=2)
+                with _wizard_lock:
+                    job['rc'] = proc.returncode
+                    job['stderr'] = '\n'.join(stderr_lines[-20:])[-500:]
+                    job['done'] = True
+
+        threading.Thread(target=_wizard_reader, daemon=True).start()
+        self._json({'ok': True, 'started': True, 'job_id': job_id, 'name': new_name})
+
+    def _handle_wizard_status(self, job_id):
+        if not job_id:
+            self._json({'error': 'missing job id'}, 400); return
+        with _wizard_lock:
+            job = _wizard_jobs.get(job_id)
+            if job is None:
+                self._json({'error': 'unknown wizard job'}, 404); return
+            payload = {
+                'ok': True,
+                'job_id': job_id,
+                'name': job.get('name'),
+                'done': bool(job.get('done')),
+                'rc': job.get('rc'),
+                'error': job.get('error'),
+                'steps': list(job.get('steps') or []),
+                'stderr': job.get('stderr') or '',
+            }
+        self._json(payload)
 
     def _json(self, obj, code=200):
         data = json.dumps(obj).encode()

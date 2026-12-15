@@ -4136,20 +4136,35 @@ async function doWizard() {
     force = true;
   }
   const out = document.getElementById('wiz-log');
-  out.innerHTML = '<span style="color:var(--text-dim)">Creating…</span>';
-  try {
-    const data = await jsonPost('/api/wizard', {new_name: name, steps, force});
-    if (!data || !data.steps) return;
+  const renderSteps = (steps) => {
     out.innerHTML = '';
     const frag = document.createDocumentFragment();
-    for (const s of data.steps) {
+    for (const s of steps || []) {
       const d = document.createElement('div');
       d.className = 'wiz-step';
       d.innerHTML = escHtml(String(s.step)) + ': <span class="cmd">' + escHtml(s.cmd || '') + '</span> <span class="' + (s.ok ? 'ok' : 'fail') + '">' + (s.ok ? '✓' : '✗') + '</span>';
       frag.appendChild(d);
     }
     out.appendChild(frag);
-    showToast('Wizard complete (rc=' + (data.rc || '?') + ')', data.rc === 0 ? 'success' : 'error');
+  };
+  out.innerHTML = '<span style="color:var(--text-dim)">Starting…</span>';
+  try {
+    const data = await jsonPost('/api/wizard', {new_name: name, steps, force});
+    if (!data || !data.job_id) throw new Error((data && data.error) || 'wizard failed to start');
+    const jobId = data.job_id;
+    let status = null;
+    while (true) {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      const res = await fetch(API + '/api/wizard-status?id=' + encodeURIComponent(jobId));
+      const body = await res.json().catch(() => null);
+      if (!res.ok) throw new Error((body && body.error) || ('HTTP ' + res.status));
+      status = body || {};
+      if (status.steps && status.steps.length) renderSteps(status.steps);
+      if (status.done) break;
+    }
+    if (status.error) throw new Error(status.error);
+    if (status.steps && status.steps.length) renderSteps(status.steps);
+    showToast('Wizard complete (rc=' + (status.rc ?? '?') + ')', status.rc === 0 ? 'success' : 'error');
   } catch (e) { showToast('Wizard failed: ' + e.message, 'error'); }
 }
 
