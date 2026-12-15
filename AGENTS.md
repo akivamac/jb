@@ -14,6 +14,9 @@
 
 - Make focused changes and preserve unrelated user edits, including untracked
   candidate data. Check `git status --short` before and after changes.
+- Read the full output of shell commands; do not truncate with `tail`/`head`
+  unless you intentionally only want a summary (or it is a file listing/large
+  file read).
 - Do not start training, suggest retraining, or make destructive changes
   without the user's approval. Training may update checkpoints and push them;
   inspect the relevant script and remote before launching it.
