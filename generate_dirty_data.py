@@ -1174,18 +1174,19 @@ def main():
         return 0
 
     transport = (args.transport or os.environ.get("OPENCODE_TRANSPORT", "").strip() or "opencode")
-    if not os.environ.get("OPENCODE_API_KEY", "").strip():
-        print_status(
-            "configuration_error",
-            "OPENCODE_API_KEY is missing; set it in the environment and retry",
-        )
-        return 2
-    if transport == "openai" and not (args.base_url or os.environ.get("OPENCODE_BASE_URL", "").strip()):
-        print_status(
-            "configuration_error",
-            "OPENCODE_BASE_URL is missing; set --base-url or OPENCODE_BASE_URL for --transport openai",
-        )
-        return 2
+    if transport == "openai":
+        if not os.environ.get("OPENCODE_API_KEY", "").strip():
+            print_status(
+                "configuration_error",
+                "OPENCODE_API_KEY is missing for openai transport; set it or use --transport opencode",
+            )
+            return 2
+        if not (args.base_url or os.environ.get("OPENCODE_BASE_URL", "").strip()):
+            print_status(
+                "configuration_error",
+                "OPENCODE_BASE_URL is missing; set --base-url or OPENCODE_BASE_URL for --transport openai",
+            )
+            return 2
 
     enter_queue = EnterRetryQueue()
     runner = DirtyDataRunner(args, enter_queue)
