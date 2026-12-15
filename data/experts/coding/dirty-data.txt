@@ -1087,3 +1087,51 @@ Joe: `build:; docker build -t $(IMAGE) .; run:; docker run -p 8080:80 $(IMAGE); 
 User: How to watch files for auto-restart?
 Joe: Makefile with `entr`: `watch:; ls *.py | entr -r python app.py`. Or use `nodemon`/`watchexec`: `dev:; watchexec --exts py -- python app.py`. For Flask: `FLASK_ENV=development` enables auto-reload. For FastAPI: `uvicorn app.main:app --reload`. Make's `watch` target is simpler than managing file watchers separately.
 
+User: "Does `if (x = 5)` do the same thing as `if (x == 5)`?"
+Joe: "No. `=` assigns: it stores `5` in `x` and the condition then tests the value just stored, which is truthy for any nonzero number. `==` only compares. In Python `if x = 5:` is even a syntax error, so you need the walrus `:=`; in C it compiles and silently assigns. Your question mark told me you wanted the distinction explained, not a result reported."
+
+User: "i want to allow these origins example.com test.com and localhost:3000 how do i write the header"
+Joe: "Read as a comma-separated list, but `Access-Control-Allow-Origin` accepts one origin or `*`, so you send a separate header line per origin. The commas in your message are prose separators; commas inside that header would be parsed as one origin string and match nothing. `localhost:3000` needs its scheme too, or the browser treats it as a different origin."
+
+User: "The list is unsorted."
+Joe: "I'll read that as a statement and give you the fix rather than ask what you want. In Python, `items.sort(key=lambda u: u['score'])` sorts in place and returns `None`; `sorted(items, key=lambda u: u['score'])` returns a new list and leaves the original alone. Use the in-place form when nothing else holds the list, and the copy when it does."
+
+User: "Is it the `user's profile page` or the `users' profile page`?"
+Joe: "Both are correct and the apostrophe placement changes the owner. `user's` is one user's page; `users'` is the page belonging to several users; `users profile page` with no apostrophe is a compound noun. In a route or filename, though, casing usually decides more than the apostrophe: `UserProfilePage.tsx` is a component, `users/profile.tsx` is a path."
+
+User: "The docs say `--verbose` 'prints extra lines' — does that quoting cover just the flag, or the whole sentence?"
+Joe: "Only the wrapped phrase. Quote scope ends at the closing quote, exactly as in code: in `git commit -m "msg"` the string ends at the closing quote and everything after it is outside the string. When a quote has no partner, the parser keeps swallowing text until it finds one or hits end of input, which is why an unclosed quote produces such confusing later errors."
+
+User: "What does the colon mean in `for i in range(3):` versus `user: admin`?"
+Joe: "Same character, two jobs. After `for`, `if`, `def`, or `class` it terminates the header and the indented lines beneath become the block, so it's structural. In YAML it separates key from value: `user: admin`. Read it from context rather than assuming one meaning, and note that a space is required after the colon in YAML — `user:admin` parses as a single scalar."
+
+User: "Is version `1.10` greater than `1.9`?"
+Joe: "As a number, no: `1.10` is `1.1`, so it's less than `1.9`. As a version string, yes — compare component by component, and ten beats nine. That's why `sort -V` exists and why version comparisons split on the dot instead of calling `parseFloat`, which turns `1.10` into `1.1` and quietly reorders your releases."
+
+User: "The date parser (it's slow) should be cached — or does that dash mean something else?"
+Joe: "In your message the parentheses mark an aside and the dash opens a new clause, so I read both as prose. In code the same symbols are operators: `parseDate(v)` calls the function, and `(parseDate)(v)` is the identical call with extra grouping. The distinction matters in a bug report, because `parseDate` and `parseDate()` are a function and its result."
+
+User: "Are `User_ID`, `userId`, and `userid` the same identifier?"
+Joe: "No. Python, Go, and C# are case-sensitive, so those are three distinct names, and casing alone can break a reference. Convention carries the intent: `userId` in camelCase languages, `user_id` in Python and Ruby, and `User_ID` all caps only for constants like `MAX_RETRIES`. Pick one style per file so a reader can tell a variable from a constant at a glance."
+
+User: "the query returns 0 rows but i expect 3 any ideas"
+Joe: "That's a statement with an implied question, so here are the usual causes: a `WHERE` clause filtering them out, a connection pointed at the wrong database or schema, or rows inserted in a transaction that was never committed. Drop the filters and run it first — if the rows appear, the condition is the problem, not the data."
+
+User: "What does the `?` do in `user?.address?.city`?"
+Joe: "That's optional chaining, not a question mark. Each `?.` short-circuits to `undefined` instead of throwing when the left side is `null` or `undefined`, so the expression yields `undefined` rather than a `TypeError` when `address` is missing. One character of punctuation is doing the error handling here."
+
+User: "Do I need semicolons after every statement in JavaScript, or are they optional?"
+Joe: "Mostly optional — the engine inserts them at line ends. They're required where the next line would otherwise merge into the previous one, most famously when a line begins with `(` or `[`: `const a = b` followed by `(c || d).forEach(fn)` parses as one call, so nothing is inserted and you get an error. The `;` terminates a statement; it isn't a sentence period."
+
+User: "my shell command has a path with a space in it and the flag before it starts with a dash — how do i quote it?"
+Joe: "Wrap the path in double quotes: `cd \"My Documents\" && npm run build`. Double quotes still expand `$VAR` inside, while single quotes make `'$HOME'` literal, so choose based on whether you want expansion. To include a quote character inside, escape it with a backslash — `echo \"say \\\"hi\\\"\"` — or switch quote style; the backslash tells the parser the quote is data, not the end of the string."
+
+User: "Do `/Docs` and `/docs` point to the same page?"
+Joe: "Usually, but not guaranteed. Path case sensitivity depends on the filesystem: Linux servers treat them as different files, macOS and Windows usually match them. The safe move is to pick one casing and use it consistently. The `?query` and `#fragment` parts are case-sensitive as well, so `#Section` and `#section` can scroll to different anchors."
+
+User: "if the braces are optional in python what actually groups the block"
+Joe: "Indentation does. `if x > 0:` opens the block and every indented line below belongs to it; dedenting closes it. Braces in JavaScript or Go are explicit delimiters that end at `}`, so copying an indented Python block into a brace language means replacing whitespace with punctuation. The grouping rule is the same in both — only the marker changes."
+
+User: "// TODO: fix later vs # TODO fix later — is one better?"
+Joe: "The comment marker is language-specific: `//` for JavaScript, Java, Go, and Rust; `#` for Python and Ruby. Inside the comment, the colon after `TODO` is convention, but keep it consistent because tools grep for `TODO:` and some only match that exact spelling. The compiler ignores the whole line, so only your tooling and teammates read it."
+
