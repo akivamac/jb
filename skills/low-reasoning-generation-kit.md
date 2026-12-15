@@ -62,6 +62,11 @@ Joe: It is missing the closing parenthesis and has an unclosed string. The fixed
 - [ ] Constraints say "no invented APIs/facts/outputs" and "end with brief follow-up question".
 - [ ] Output target is `data/experts/<expert>/dirty-data.txt` (review required), not `*_train.txt`.
 
+## Run the generator (OpenAI-compatible server)
+- Direct API mode (no `opencode run`): `python3 generate_dirty_data.py --transport openai --base-url "https://<host>/v1" --model "<model-id>" --brief <brief.md>`
+- Or set `OPENCODE_TRANSPORT=openai`, `OPENCODE_BASE_URL`, `OPENCODE_MODEL`, `OPENCODE_API_KEY` in `.env.local` (do not inspect/print it).
+- Use `--dry-run` to preview selection only. For low-reasoning models, prefer small batches (e.g. `--target-lines 50 --hard-lines 80`).
+
 ## Quality checks (before staging/review)
 - **Format**: valid `User:`/`Joe:` blocks; no blank lines inside blocks; no missing `Joe:`; block separator is one blank line.
 - **Count**: exact requested pair count for this batch.
