@@ -1529,8 +1529,10 @@ async function ssePost(endpoint, body) {
 
 async function jsonPost(endpoint, body) {
   const res = await fetch(API + endpoint, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body||{})});
-  if (!res.ok) throw new Error('HTTP '+res.status);
-  return await res.json();
+  let data = null;
+  try { data = await res.json(); } catch (e) {}
+  if (!res.ok) throw new Error((data && data.error) || ('HTTP ' + res.status));
+  return data;
 }
 
 async function testPost(expert, msg, temp) {
@@ -1578,7 +1580,6 @@ let fleetStats = { resources: null, avg_loss: null, total_step: 0, squad_health:
 // --- feat 2/1: per-expert loss goal with fallback ---
 const DEFAULT_LOSS_GOAL = 0.044;
 const LOSS_START = 5.5;
-const PUSH_EVERY = 500;  // feat 13: push cadence (matches --push default)
 
 // --- feat 93: search + filter ---
 let searchQuery = '';
@@ -1685,34 +1686,42 @@ populateSampleExpert();
 }
 
 // --- feat 2: auto PASSED badge from /api/evals ---
-
-// --- feat 2: auto PASSED badge from /api/evals ---
 // Server returns {name: [{ts, accuracy, ...}, ...]} (latest saved eval per expert).
+// Only held-out test evals (source === 'test') at or above pass_pct count as passed.
+function evalRecordPasses(rec, name) {
+  if (!rec) return false;
+  const de = experts.find(x => x.name === name);
+  const passPct = rec.pass_pct != null ? Number(rec.pass_pct)
+    : (de && de.suite && de.suite.pass_pct != null ? Number(de.suite.pass_pct) : 70);
+  const acc = rec.accuracy != null ? Number(rec.accuracy) : (rec.acc != null ? Number(rec.acc) : null);
+  if (!Number.isFinite(acc) || !Number.isFinite(passPct)) return false;
+  const heldOut = rec.held_out != null ? !!rec.held_out : rec.source === 'test';
+  return heldOut && acc >= passPct;
+}
+
 async function fetchEvals() {
   try {
     const res = await fetch(API + '/api/evals');
-    if (!res.ok) return;  // backend endpoint not present yet; keep manual set
+    if (!res.ok) {
+      passedExperts = new Set();
+      render();
+      return;
+    }
     const data = await res.json();
     const rows = Array.isArray(data) ? data : null;
     const newPassed = new Set();
     if (rows) {
       for (const row of rows) {
         if (!row || !row.name) continue;
-        const de = experts.find(x => x.name === row.name);
-        const passPct = de && de.suite && de.suite.pass_pct != null ? de.suite.pass_pct : 70;
-        const acc = row.accuracy != null ? row.accuracy : row.acc;
-        if (acc != null && acc >= passPct) newPassed.add(row.name);
+        if (evalRecordPasses(row, row.name)) newPassed.add(row.name);
       }
     } else if (data && typeof data === 'object') {
       for (const [name, recs] of Object.entries(data)) {
         if (!Array.isArray(recs) || !recs.length) continue;
-        const de = experts.find(x => x.name === name);
-        const passPct = de && de.suite && de.suite.pass_pct != null ? de.suite.pass_pct : 70;
         // latest saved eval == max ts (fall back to the last array entry)
         let latest = recs[recs.length - 1];
         for (const r of recs) { if ((r.ts || 0) > (latest.ts || 0)) latest = r; }
-        const acc = latest.accuracy != null ? latest.accuracy : latest.acc;
-        if (acc != null && acc >= passPct) newPassed.add(name);
+        if (evalRecordPasses(latest, name)) newPassed.add(name);
       }
     }
     passedExperts = newPassed;
@@ -1724,6 +1733,8 @@ async function fetchEvals() {
     render();
   } catch (e) {
     console.error('fetchEvals failed:', e);
+    passedExperts = new Set();
+    render();
   }
 }
 
@@ -1963,10 +1974,11 @@ function renderCard(e) {
       const remaining = (e.target - e.step) / e.speed;
       etaHtml += `<div class="eta-text">ETA: ${formatEta(remaining)}</div>`;
     }
-    // feat 13: push countdown from step % push_every
-    if (e.speed && e.speed > 0) {
+    // feat 13: push countdown from step % push_every (only when push is enabled)
+    const pushEvery = Number(e.push_every || 0);
+    if (e.speed && e.speed > 0 && pushEvery > 0) {
       const step = e.step || 0;
-      const nextPush = PUSH_EVERY - (step % PUSH_EVERY);
+      const nextPush = pushEvery - (step % pushEvery);
       const pushMin = Math.max(1, Math.round(nextPush / e.speed / 60));
       etaHtml += `<div class="eta-text push-text">push in ~${pushMin}m</div>`;
     }
@@ -2012,7 +2024,7 @@ function renderCard(e) {
   return `
     <div class="card ${running ? 'running' : ''} ${queued ? 'queued' : ''} ${e.paused ? 'paused' : ''}" onclick="openDetail('${escAttr(e.name)}')">
       <div class="card-header">
-        <span class="card-name">${escHtml(e.name)}${stars}${dirty}${passed ? ' <span class="card-pass" title="Test suite passed">&#10003;</span>' : ''}</span>
+        <span class="card-name">${escHtml(e.name)}${stars}${dirty}${passed ? ' <span class="card-pass" title="Held-out test suite passed">&#10003;</span>' : ''}</span>
         <span class="badge ${badgeClass}">${badgeText}</span>
       </div>
       <div class="stat-row">
@@ -2679,7 +2691,16 @@ function hideChartTooltip() {
 
 // --- Max concurrent ---
 async function updateMaxConcurrent() {
-  const val = parseInt(document.getElementById('max-concurrent').value);
+  const sel = document.getElementById('max-concurrent');
+  const val = parseInt(sel.value);
+  if (!Number.isFinite(val)) { sel.value = maxConcurrent; return; }
+  const runningNow = experts.filter(e => e.running).length;
+  if (val < runningNow) {
+    if (!confirm(`Lowering max concurrency to ${val} will stop ${runningNow - val} running job(s). Continue?`)) {
+      sel.value = maxConcurrent;
+      return;
+    }
+  }
   try {
     const res = await fetch(API + '/api/queue', {
       method: 'POST',
@@ -2688,11 +2709,14 @@ async function updateMaxConcurrent() {
     });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
+    if (data.error) throw new Error(data.error);
     maxConcurrent = data.max_concurrent;
-    document.getElementById('max-concurrent').value = maxConcurrent;
+    sel.value = maxConcurrent;
     fetchExperts();
   } catch (e) {
     console.error('Failed to update:', e);
+    sel.value = maxConcurrent;
+    showToast('Failed to update concurrency: ' + e.message, 'error');
   }
 }
 
@@ -3434,22 +3458,46 @@ async function runTestSuite(name) {
   const resultsEl = document.getElementById('test-results');
   const btn = document.querySelector('[onclick="runTestSuite(\'' + name + '\')"]');
   suiteEl.style.display = 'block';
-  summaryEl.innerHTML = '<span style="color:var(--text-dim)"><span class="spinner"></span> Sampling 30 random questions...</span>';
+  summaryEl.innerHTML = '<span style="color:var(--text-dim)"><span class="spinner"></span> Sampling questions with Test Chat settings...</span>';
   resultsEl.innerHTML = '';
   if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>'; }
+  const expert = experts.find(x => x.name === name);
+  const defaultPassPct = expert && expert.suite && expert.suite.pass_pct != null ? Number(expert.suite.pass_pct) : 70;
+  let suiteSource = null;
   let done = false;
-  const finish = (count, total, accuracy) => {
+  const resetBtn = () => { if (btn) { btn.disabled = false; btn.textContent = 'Test Model'; } };
+  const fail = (msg) => {
     if (done) return;
     done = true;
-    const color = accuracy >= 70 ? 'var(--success)' : accuracy >= 40 ? 'var(--accent)' : 'var(--error)';
-    summaryEl.innerHTML = `<span class="test-score" style="color:${color}">${count}/${total}</span> <span style="color:var(--text-dim)">(${accuracy}%)</span>`;
-    if (btn) { btn.disabled = false; btn.textContent = 'Test Model'; }
-    showToast(`${name}: ${count}/${total} (${accuracy}%)`, accuracy >= 70 ? 'success' : 'info');
+    summaryEl.innerHTML = `<span style="color:var(--error)">Failed: ${escHtml(msg)}</span>`;
+    resetBtn();
+    showToast(`${name}: ${msg}`, 'error');
+  };
+  const finish = (count, total, accuracy, passPct, source) => {
+    if (done) return;
+    done = true;
+    const threshold = passPct != null && Number.isFinite(Number(passPct)) ? Number(passPct) : defaultPassPct;
+    const heldOut = source !== 'train';
+    const passed = heldOut && accuracy >= threshold;
+    const color = passed ? 'var(--success)' : accuracy >= threshold * 0.6 ? 'var(--accent)' : 'var(--error)';
+    const srcLabel = source
+      ? ` <span style="color:${heldOut ? 'var(--text-dim)' : 'var(--warn)'}">${heldOut ? 'from ' + escHtml(source) : 'train data — not held-out'}</span>`
+      : '';
+    summaryEl.innerHTML = `<span class="test-score" style="color:${color}">${count}/${total}</span> <span style="color:var(--text-dim)">(${accuracy}%)</span>${srcLabel}`;
+    resetBtn();
+    showToast(`${name}: ${count}/${total} (${accuracy}%)${heldOut ? '' : ' [train data]'}`, passed ? 'success' : 'info');
     fetchEvals();  // feat 2: re-derive PASSED badges from the latest saved eval
   };
 
   try {
-    const res = await fetch(API + '/api/test-stream?name=' + encodeURIComponent(name));
+    const params = new URLSearchParams({
+      name,
+      temp: String(testParams.temp),
+      top_k: String(testParams.top_k),
+      max_new: String(testParams.max_new),
+      window: String(testParams.window),
+    });
+    const res = await fetch(API + '/api/test-stream?' + params);
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
@@ -3465,12 +3513,14 @@ async function runTestSuite(name) {
         let ev;
         try { ev = JSON.parse(part.slice(6)); } catch (e) { continue; }
         if (ev.done) {
-          finish(ev.correct, ev.total, ev.accuracy);
+          if (ev.error) { fail(ev.error); return; }
+          finish(ev.correct, ev.total, ev.accuracy, ev.pass_pct, ev.source || suiteSource);
           return;
         }
+        if (ev.source) suiteSource = ev.source;
         if (ev.count != null && ev.total != null) {
           const srcNote = ev.source === 'train'
-            ? ` from train (${ev.available} avail)`
+            ? ` <span style="color:var(--warn)">from train (${ev.available} avail) — not held-out</span>`
             : (ev.source ? ` from ${escHtml(ev.source)}` : '');
           summaryEl.innerHTML = `<span class="spinner"></span> <span style="color:var(--text)">Testing… ${ev.count}/${ev.total}${srcNote}</span> <span style="color:var(--text-dim)">(so far ${ev.correct_so_far} pass)</span>`;
         }
@@ -3483,10 +3533,9 @@ async function runTestSuite(name) {
         resultsEl.appendChild(row);
       }
     }
-    finish(0, 0, 0);
+    fail('connection closed before suite completed');
   } catch (e) {
-    summaryEl.innerHTML = `<span style="color:var(--error)">Failed: ${escHtml(e.message)}</span>`;
-    if (btn) { btn.disabled = false; btn.textContent = 'Test Model'; }
+    fail(e.message);
   }
 }
 
@@ -3563,11 +3612,12 @@ async function confirmTrain() {
     save: parseInt(document.getElementById('inp-save').value) || 0,
     log: parseInt(document.getElementById('inp-log').value) || 100,
     sample: parseInt(document.getElementById('inp-sample').value) || 0,
+    push: parseInt((document.getElementById('inp-push') || {}).value) || 0,
   };
   saveParams();
-  pendingState[trainingExpertName] = 'starting';
-  render();
   const startName = trainingExpertName;
+  pendingState[startName] = 'starting';
+  render();
   setTimeout(() => {
     if (pendingState[startName] === 'starting') { delete pendingState[startName]; render(); }
   }, 30000);
@@ -3580,15 +3630,19 @@ async function confirmTrain() {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
     if (data.error) {
+      delete pendingState[startName];
+      render();
       showToast(data.error, 'error');
     } else {
+      delete pendingState[startName];
       closeModal();
-      showToast(`Training started for "${trainingExpertName}"${data.queued ? ' (queued)' : ''}`, 'success');
+      showToast(`Training started for "${startName}"${data.queued ? ' (queued)' : ''}`, 'success');
       fetchExperts();
+      render();
     }
   } catch (e) {
     showToast('Failed: ' + e.message, 'error');
-    delete pendingState[trainingExpertName];
+    delete pendingState[startName];
     render();
   }
   if (btn) {
@@ -3616,8 +3670,13 @@ async function stopTraining(name) {
     });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
-    if (data.error) showToast(data.error, 'error');
-    else showToast(`Stop requested for "${name}"`, 'info');
+    if (data.error) {
+      delete pendingState[name];
+      render();
+      showToast(data.error, 'error');
+    } else {
+      showToast(`Stop requested for "${name}"`, 'info');
+    }
     fetchExperts();
   } catch (e) {
     showToast('Failed: ' + e.message, 'error');
@@ -3989,10 +4048,15 @@ async function doWizard() {
   const name = document.getElementById('wiz-name').value.trim();
   const steps = parseInt(document.getElementById('wiz-steps').value) || 500;
   if (!name) { showToast('Enter a name', 'error'); return; }
+  let force = false;
+  if (experts.some(e => e.name === name)) {
+    if (!confirm(`Expert "${name}" already exists. Overwrite its checkpoint and dirty-data file?`)) return;
+    force = true;
+  }
   const out = document.getElementById('wiz-log');
   out.innerHTML = '<span style="color:var(--text-dim)">Creating…</span>';
   try {
-    const data = await jsonPost('/api/wizard', {new_name: name, steps, force: true});
+    const data = await jsonPost('/api/wizard', {new_name: name, steps, force});
     if (!data || !data.steps) return;
     out.innerHTML = '';
     const frag = document.createDocumentFragment();

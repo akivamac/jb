@@ -10,6 +10,7 @@ Usage:
 import json
 import os
 import sys
+import threading
 import numpy as np
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
@@ -20,6 +21,8 @@ from model import JoeBrain
 from router import RouterNet
 
 DATA = os.path.join(os.path.dirname(__file__), 'data')
+CONFIG_PATH = os.path.join(DATA, 'experts.json')
+ROUTER_PATH = os.path.join(DATA, 'router', 'router.npz')
 PORT = 9090
 
 print("Loading experts...")
@@ -27,7 +30,7 @@ try:
     tok = Tokenizer()
     tok.load(os.path.join(DATA, 'tokenizer.json'))
 
-    with open(os.path.join(DATA, 'experts.json')) as f:
+    with open(CONFIG_PATH) as f:
         cfg = json.load(f)
 
     experts = {}
@@ -50,10 +53,9 @@ try:
     print(f"Ready. {len(experts)} expert(s): {', '.join(experts.keys())}")
 
     # Load router
-    router_path = os.path.join(DATA, 'router', 'router.npz')
     router = None
-    if os.path.exists(router_path):
-        router = RouterNet.load(router_path)
+    if os.path.exists(ROUTER_PATH):
+        router = RouterNet.load(ROUTER_PATH)
         print(f"Router loaded: {router.count_params():,} params")
     else:
         print("WARNING: No router found, auto-routing disabled")
@@ -62,6 +64,100 @@ except Exception as e:
     import traceback
     traceback.print_exc()
     sys.exit(1)
+
+_reload_lock = threading.Lock()
+
+def _file_sig(path):
+    try:
+        st = os.stat(path)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+def _model_sigs_from_config(cfg_data):
+    sigs = {}
+    for entry in cfg_data.get('experts', []):
+        if not entry.get('enabled', True):
+            continue
+        name = entry['name']
+        model_path = os.path.join(DATA, entry['file'])
+        sigs[name] = (model_path, _file_sig(model_path))
+    return sigs
+
+_cfg_sig = _file_sig(CONFIG_PATH)
+_model_sigs = _model_sigs_from_config(cfg)
+_router_sig = _file_sig(ROUTER_PATH)
+
+def _apply_experts_config(cfg_data):
+    global experts, _cfg_sig, _model_sigs
+    loaded = {}
+    sigs = _model_sigs_from_config(cfg_data)
+    for entry in cfg_data.get('experts', []):
+        if not entry.get('enabled', True):
+            continue
+        name = entry['name']
+        model_path = os.path.join(DATA, entry['file'])
+        if sigs[name][1] is None:
+            print(f"  WARNING: {name} not found at {model_path}, skipping", flush=True)
+            continue
+        try:
+            model = JoeBrain.load(model_path)
+        except Exception as e:
+            print(f"  WARNING: failed to load {name}: {e}", flush=True)
+            continue
+        loaded[name] = model
+        n_params = sum(v.size for v in model.p.values())
+        print(f"  Reloaded {name}: {n_params:,} params, {model.L} layers, dim {model.C}, seq {model.T}", flush=True)
+    if not loaded:
+        print("WARNING: expert reload produced no models; keeping previous set", flush=True)
+        return
+    experts = loaded
+    _model_sigs = sigs
+    _cfg_sig = _file_sig(CONFIG_PATH)
+
+def _reload_experts_if_needed():
+    global experts, _cfg_sig, _model_sigs
+    with _reload_lock:
+        cfg_sig = _file_sig(CONFIG_PATH)
+        changed = cfg_sig != _cfg_sig
+        if not changed:
+            for name, (path, sig) in _model_sigs.items():
+                if _file_sig(path) != sig:
+                    changed = True
+                    break
+        if not changed:
+            return
+        try:
+            with open(CONFIG_PATH) as f:
+                cfg_data = json.load(f)
+        except Exception as e:
+            print(f"WARNING: failed to reload experts config: {e}", flush=True)
+            return
+        _apply_experts_config(cfg_data)
+
+def _reload_router_if_needed():
+    global router, _router_sig
+    with _reload_lock:
+        sig = _file_sig(ROUTER_PATH)
+        if sig == _router_sig:
+            return
+        if sig is None:
+            if router is not None:
+                print("WARNING: router file missing; auto-routing disabled", flush=True)
+            router = None
+        else:
+            try:
+                new_router = RouterNet.load(ROUTER_PATH)
+            except Exception as e:
+                print(f"WARNING: failed to reload router: {e}", flush=True)
+                return
+            router = new_router
+            print(f"Router loaded: {router.count_params():,} params", flush=True)
+        _router_sig = sig
+
+def ensure_fresh():
+    _reload_experts_if_needed()
+    _reload_router_if_needed()
 
 def get_seq_len():
     return min(m.T for m in experts.values())
@@ -218,6 +314,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        ensure_fresh()
         parsed = urlparse(self.path)
 
         if parsed.path == '/ping':
@@ -288,6 +385,11 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path.lstrip('/')
         if path == '':
             path = 'index.html'
+        if any(part.startswith('.') for part in path.split('/') if part):
+            self.send_response(403)
+            self.end_headers()
+            self.wfile.write(b'Forbidden')
+            return
 
         root = os.path.realpath(os.path.dirname(__file__))
         filepath = os.path.realpath(os.path.join(root, path))
@@ -330,6 +432,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self):
+        ensure_fresh()
         parsed = urlparse(self.path)
         if parsed.path == '/chat':
             try:
@@ -378,7 +481,6 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header('Content-Type', 'text/event-stream')
             self.send_header('Cache-Control', 'no-cache')
-            self.send_header('Access-Control-Allow-Origin', '*')
             self.end_headers()
 
             routed_to = [n for n, _ in selected]
@@ -412,7 +514,6 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', len(data))
-        self.send_header('Access-Control-Allow-Origin', '*')
         self.end_headers()
         self.wfile.write(data)
 
