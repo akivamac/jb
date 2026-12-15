@@ -1,4 +1,8 @@
+import os
+import sys
 import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from chat_mini_joe import stream_reply
 from mini_model import MiniBigramModel
