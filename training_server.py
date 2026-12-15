@@ -134,7 +134,8 @@ ROUTER_PATH = os.path.join(DATA, 'router', 'router.npz')
 ROUTER_NAMES = ['greeting', 'emotion', 'knowledge', 'coding', 'cot',
                 'python', 'horse', 'fish', 'reptiles', 'tree']
 _eval_lock = threading.Lock()
-_router_state = {'obj': None, 'tried': False}
+_router_lock = threading.Lock()
+_router_state = {'obj': None, 'sig': None}
 
 def _format_experts_json(cfg):
     """Re-render data/experts.json in the repo's original compact style
@@ -177,17 +178,26 @@ def _save_experts_json(cfg):
         raise
 
 def load_router():
-    """Load RouterNet once (cached). Returns None when unavailable/failed."""
-    if _router_state['tried']:
-        return _router_state['obj']
-    _router_state['tried'] = True
+    """Load RouterNet, refreshing the cache when router.npz changes."""
     try:
-        from router import RouterNet
-        if os.path.exists(ROUTER_PATH):
-            _router_state['obj'] = RouterNet.load(ROUTER_PATH)
-    except Exception:
-        _router_state['obj'] = None
-    return _router_state['obj']
+        st = os.stat(ROUTER_PATH)
+        sig = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        with _router_lock:
+            _router_state['obj'] = None
+            _router_state['sig'] = None
+        return None
+    with _router_lock:
+        if _router_state['obj'] is not None and _router_state['sig'] == sig:
+            return _router_state['obj']
+        try:
+            from router import RouterNet
+            obj = RouterNet.load(ROUTER_PATH)
+        except Exception:
+            obj = None
+        _router_state['obj'] = obj
+        _router_state['sig'] = sig if obj is not None else None
+        return obj
 
 def suite_config_for(name):
     """Per-expert suite config (n_questions/pass_pct) from data/experts.json."""
@@ -280,7 +290,7 @@ def build_prompt(history, msg, window=4, seq_len=1024):
             continue
         lines.append(('User' if role == 'user' else 'Joe', text))
     if not lines:
-        return build_test_prompt(msg)
+        return build_test_prompt(msg, seq_len=seq_len)
     included = []
     used = 0
     for role, text in reversed(lines):
@@ -292,7 +302,7 @@ def build_prompt(history, msg, window=4, seq_len=1024):
     included.reverse()
     history_text = "\n".join(included)
     if not history_text:
-        return build_test_prompt(msg)
+        return build_test_prompt(msg, seq_len=seq_len)
     return history_text + "\n" + new_turn
 
 def _softmax(x):
@@ -410,7 +420,21 @@ def get_lock_path(name):
 def get_model_path(name, file_ref):
     return os.path.join(DATA, file_ref)
 
-def is_process_alive(pid):
+def _cmdline_matches_expert(cmdline, name=None):
+    """True when cmdline is a train_expert process (optionally matching exact --name)."""
+    parts = cmdline.split()
+    is_trainer = any(p.endswith('train_expert.py') for p in parts)
+    if not is_trainer:
+        return False
+    if name is None:
+        return True
+    for i, part in enumerate(parts):
+        if part == '--name':
+            return i + 1 < len(parts) and parts[i + 1] == name
+    return False
+
+
+def is_process_alive(pid, name=None):
     try:
         os.kill(pid, 0)
     except (OSError, ProcessLookupError):
@@ -426,7 +450,7 @@ def is_process_alive(pid):
         # Zombies are dead: kill(pid,0) and ps both still "succeed".
         if state.startswith('Z') or 'defunct' in out:
             return False
-        return 'train_expert' in out
+        return _cmdline_matches_expert(out, name)
     except Exception:
         return False
 
@@ -455,7 +479,7 @@ def scan_stale_locks():
         try:
             with open(fpath) as f:
                 pid = int(f.read().strip())
-            if not is_process_alive(pid):
+            if not is_process_alive(pid, fname):
                 stale.append(fname)
         except (ValueError, OSError):
             stale.append(fname)
@@ -472,18 +496,21 @@ def process_list():
         return []
 
 def find_expert_pid(name, processes=None):
-    """Find PID of a live train_expert.py process for this expert (cmldine scan)."""
-    marker = f'train_expert.py --name {name}'
+    """Find PID of a live train_expert.py process for this exact expert name."""
     lines = process_list() if processes is None else processes
     for line in lines:
-        if marker in line:
-            parts = line.split()
-            if parts:
+        if not _cmdline_matches_expert(line, name):
+            continue
+        parts = line.split()
+        if len(parts) > 1:
+            try:
                 return int(parts[1])
+            except ValueError:
+                continue
     return None
 
 def expert_is_running(name):
-    if name in training and is_process_alive(training[name]['pid']):
+    if name in training and is_process_alive(training[name]['pid'], name):
         return True
     return find_expert_pid(name) is not None
 
@@ -534,28 +561,20 @@ def _lock_owned_by(name, pid):
     try:
         result = subprocess.run(['ps', '-p', str(pid), '-o', 'args='],
                                capture_output=True, text=True, timeout=2)
-        cmdline = result.stdout
-        if 'train_expert' not in cmdline:
-            return False
-        if '--name' in cmdline:
-            args = cmdline.split()
-            i = args.index('--name')
-            return i + 1 < len(args) and args[i + 1] == name
-        return False
+        return _cmdline_matches_expert(result.stdout, name)
     except Exception:
         return False
 
 def count_running():
     with _state_lock:
-        return sum(1 for n in training if is_process_alive(training[n]['pid']))
+        return sum(1 for n, t in training.items() if is_process_alive(t['pid'], n))
 
 def _stop_expert(name):
-    """Stop a running expert, save checkpoint."""
+    """Stop a running expert, including paused jobs. Returns True if stopped/not running."""
     pid = None
     with _state_lock:
         if name in training:
             pid = training[name]['pid']
-            del training[name]
     lock_path = get_lock_path(name)
     if not pid and os.path.exists(lock_path):
         try:
@@ -563,93 +582,145 @@ def _stop_expert(name):
                 pid = int(f.read().strip())
         except (ValueError, OSError):
             pass
-    if pid and is_process_alive(pid) and _lock_owned_by(name, pid):
+    stopped = True
+    if pid and is_process_alive(pid, name) and _lock_owned_by(name, pid):
+        pgid = None
         try:
-            os.killpg(os.getpgid(pid), signal.SIGTERM)
+            pgid = os.getpgid(pid)
         except (ProcessLookupError, OSError):
             pass
+        if pgid is not None:
+            # SIGCONT first so SIGSTOPped jobs can actually handle SIGTERM.
+            for sig in (signal.SIGCONT, signal.SIGTERM):
+                try:
+                    os.killpg(pgid, sig)
+                except (ProcessLookupError, OSError):
+                    pass
         for _ in range(60):
-            if not is_process_alive(pid):
+            if not is_process_alive(pid, name):
                 break
             time.sleep(0.5)
-        if is_process_alive(pid):
-            try:
-                os.killpg(os.getpgid(pid), signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+        if is_process_alive(pid, name):
+            if pgid is not None:
+                try:
+                    os.killpg(pgid, signal.SIGKILL)
+                except (ProcessLookupError, OSError):
+                    pass
+            for _ in range(10):
+                if not is_process_alive(pid, name):
+                    break
+                time.sleep(0.2)
+        stopped = not is_process_alive(pid, name)
+        if not stopped:
+            return False
         if os.path.exists(lock_path):
             try:
-                os.remove(lock_path)
-            except OSError:
+                with open(lock_path) as f:
+                    lock_pid = int(f.read().strip())
+                if lock_pid == pid:
+                    os.remove(lock_path)
+            except (ValueError, OSError):
                 pass
+    with _state_lock:
+        if name in training and (pid is None or training[name].get('pid') == pid):
+            del training[name]
+    if pid is not None and stopped:
         _notify_async(f"Training stopped for {name}")
+    return stopped
 
-def process_queue():
-    """Kill excess running experts if over limit, then start queued items."""
+def process_queue(stop_excess=False):
+    """Optionally stop excess running experts, then start queued items."""
     with _state_lock:
         if max_concurrent <= 0:
             return
-        running_names = [n for n in training if is_process_alive(training[n]['pid'])]
-        while len(running_names) > max_concurrent and running_names:
-            victim = running_names.pop()
-            _stop_expert(victim)
+        running_names = [n for n in training if is_process_alive(training[n]['pid'], n)]
+        if stop_excess:
+            while len(running_names) > max_concurrent and running_names:
+                victim = running_names.pop()
+                _stop_expert(victim)
         failed = []
         while queue and len(running_names) < max_concurrent:
             item = queue.pop(0)
-            if _start_training(item['name'], item['params']):
+            norm, err = _normalize_training_params(item.get('params'))
+            if norm is None:
+                print(f"Queue: dropping invalid job {item.get('name')}: {err}", flush=True)
+                continue
+            if _start_training(item['name'], norm):
                 running_names.append(item['name'])
             else:
                 print(f"Queue: failed to start {item['name']}, holding", flush=True)
-                failed.append(item)
-        # Re-queue failures that aren't actually running (and not already queued)
-        # so they don't get silently dropped.
+                item['_attempts'] = item.get('_attempts', 0) + 1
+                if item['_attempts'] < 2:
+                    failed.append(item)
+                else:
+                    print(f"Queue: dropping repeatedly failing job {item['name']}", flush=True)
+        # Re-queue transient failures that aren't actually running (and not already queued).
         for item in failed:
             name = item['name']
             if not expert_is_running(name) and not any(q['name'] == name for q in queue):
                 print(f"Queue: re-queuing {name}", flush=True)
                 queue.append(item)
 
-def _start_training(name, params):
-    """Actually spawn the training subprocess. Returns True on success."""
+
+def _normalize_training_params(params):
+    """Validate/normalize /api/train params. Returns (clean_dict, error_string)."""
+    if not isinstance(params, dict):
+        return None, 'params must be an object'
     try:
         steps = int(params.get('steps', 1000))
-    except (TypeError, ValueError):
-        return False
-    try:
         lr = float(params.get('lr', 3e-4))
-    except (TypeError, ValueError):
-        return False
-    try:
         batch = int(params.get('batch', 8))
-    except (TypeError, ValueError):
-        return False
-    try:
         seq_len = int(params.get('seq_len', 128))
+        save_raw = params.get('save')
+        save_every = 0 if save_raw in (None, '') else int(save_raw)
+        push_raw = params.get('push')
+        push_every = 0 if push_raw in (None, '') else int(push_raw)
+        log_raw = params.get('log')
+        log_every = 100 if log_raw in (None, '') else int(log_raw)
+        sample_raw = params.get('sample')
+        sample_every = 0 if sample_raw in (None, '') else int(sample_raw)
     except (TypeError, ValueError):
-        return False
-    resume = params.get('resume', True)
-    try:
-        save_every = int(params.get('save', 0))
-    except (TypeError, ValueError):
-        save_every = 0
-    try:
-        push_every = int(params.get('push', 500))
-    except (TypeError, ValueError):
-        push_every = 500
-    try:
-        log_every = int(params.get('log', 100))
-    except (TypeError, ValueError):
-        log_every = 100
-    try:
-        sample_every = int(params.get('sample', 0))
-    except (TypeError, ValueError):
-        sample_every = 0
+        return None, 'invalid training parameters'
+    if steps < 1:
+        return None, 'steps must be >= 1'
+    if not math.isfinite(lr) or lr <= 0:
+        return None, 'lr must be a positive finite number'
+    if batch < 1:
+        return None, 'batch must be >= 1'
+    if seq_len < 1:
+        return None, 'seq_len must be >= 1'
+    if save_every < 0 or push_every < 0 or sample_every < 0 or log_every < 1:
+        return None, 'save/push/sample must be >= 0 and log >= 1'
+    return {
+        'steps': steps,
+        'lr': lr,
+        'batch': batch,
+        'seq_len': seq_len,
+        'resume': bool(params.get('resume', False)),
+        'save': save_every,
+        'push': push_every,
+        'log': log_every,
+        'sample': sample_every,
+    }, None
 
-    if steps < 1 or lr <= 0 or batch < 1 or seq_len < 1:
+
+def _start_training(name, params):
+    """Actually spawn the training subprocess. Returns True on success."""
+    norm, _err = _normalize_training_params(params)
+    if norm is None:
         return False
+    steps = norm['steps']
+    lr = norm['lr']
+    batch = norm['batch']
+    seq_len = norm['seq_len']
+    resume = norm['resume']
+    save_every = norm['save']
+    push_every = norm['push']
+    log_every = norm['log']
+    sample_every = norm['sample']
 
     # Check already running
-    if name in training and is_process_alive(training[name]['pid']):
+    if name in training and is_process_alive(training[name]['pid'], name):
         return False
 
     # Clean stale
@@ -661,15 +732,28 @@ def _start_training(name, params):
         try:
             with open(lock_path) as f:
                 pid = int(f.read().strip())
-            if is_process_alive(pid):
+            if _lock_owned_by(name, pid):
                 return False
-            else:
-                os.remove(lock_path)
+            os.remove(lock_path)
         except (ValueError, OSError):
             try:
                 os.remove(lock_path)
             except OSError:
                 pass
+
+    # Only pass --resume when a checkpoint actually exists. Without one,
+    # train_expert.py's --resume path overrides --lr/schedule with RESUME_LR.
+    if resume:
+        cfg = read_experts_config()
+        file_ref = f'experts/{name}/{name}.npz'
+        for entry in cfg.get('experts', []):
+            if entry.get('name') == name:
+                file_ref = entry.get('file', file_ref)
+                break
+        model_path = get_model_path(name, file_ref)
+        if not os.path.exists(model_path):
+            print(f"Note: {name} has no checkpoint at {model_path}; starting without --resume", flush=True)
+            resume = False
 
     cmd = [PYTHON, os.path.join(BASE, 'training', 'train_expert.py')]
     cmd += ['--backend', 'numpy']  # numpy is always present; don't die if mlx is missing
@@ -713,7 +797,7 @@ def _start_training(name, params):
             'pid': proc.pid,
             'target': steps,
             'start_time': time.time(),
-            'params': params,
+            'params': {**norm, 'resume': resume},
         }
         # Verify process survived initial startup
         time.sleep(2)
@@ -1115,7 +1199,7 @@ def get_expert_info(name, cfg_entry, processes=None, dirty_paths=None):
     # Running state
     if name in training:
         pid = training[name]['pid']
-        if is_process_alive(pid):
+        if is_process_alive(pid, name):
             info['running'] = True
         else:
             del training[name]
@@ -1187,7 +1271,7 @@ def sync_state():
 
             if name in training:
                 pid = training[name]['pid']
-                if not is_process_alive(pid) and find_expert_pid(name) is None:
+                if not is_process_alive(pid, name) and find_expert_pid(name) is None:
                     # Training finished normally - notify before cleanup
                     _notify_async(f"Training finished for {name}")
                     del training[name]
@@ -1222,7 +1306,7 @@ def cleanup_stale():
     stale = []
     with _state_lock:
         for name, info in training.items():
-            if not is_process_alive(info['pid']) and find_expert_pid(name) is None:
+            if not is_process_alive(info['pid'], name) and find_expert_pid(name) is None:
                 stale.append(name)
         for name in stale:
             del training[name]
@@ -1236,17 +1320,25 @@ def cleanup_stale():
         print(f"Cleaned up stale processes: {', '.join(stale)}")
 
 def _watchdog_tick():
-    """Features 18/19: divergence watchdog + auto-stop at goal. Runs under _state_lock."""
+    """Features 18/19: divergence watchdog + auto-stop at goal.
+
+    Call without holding _state_lock; stop/wait can take seconds.
+    """
     cfg = read_experts_config()
     watcher = cfg.get('watcher', {})
     if not watcher.get('enabled', True):
         return
     sigma = float(watcher.get('divergence_sigma', 3.0))
     auto_goal = bool(watcher.get('auto_stop_at_goal', False))
-    for name in list(training):
-        if name not in training:
+    with _state_lock:
+        names = list(training.keys())
+    for name in names:
+        with _state_lock:
+            entry = training.get(name)
+            pid = entry['pid'] if entry else None
+        if pid is None:
             continue
-        if not is_process_alive(training[name]['pid']):
+        if not is_process_alive(pid, name):
             continue
         hist = _recent_losses(name, 40)
         if not hist:
@@ -1309,60 +1401,103 @@ def monitor_loop():
                     just_stopped.pop(_n, None)
             sync_state()
             cleanup_stale()
-            with _state_lock:
-                _watchdog_tick()
+            _watchdog_tick()
         except Exception as e:
             print(f"monitor_loop error: {e}", flush=True)
 
 monitor_thread = threading.Thread(target=monitor_loop, daemon=True)
 _model_cache = {}
+_model_cache_lock = threading.Lock()
 
 # --- Test chat generation ---
 
+_KEYWORD_STOPWORDS = {
+    'the', 'a', 'an', 'is', 'are', 'was', 'were', 'be', 'been', 'being',
+    'have', 'has', 'had', 'do', 'does', 'did', 'will', 'would', 'could',
+    'should', 'may', 'might', 'must', 'can', 'to', 'of', 'in', 'on', 'at',
+    'by', 'for', 'with', 'about', 'as', 'from', 'up', 'down', 'out', 'over',
+    'under', 'again', 'further', 'then', 'once', 'here', 'there', 'when',
+    'where', 'why', 'how', 'all', 'any', 'both', 'each', 'few', 'more',
+    'most', 'other', 'some', 'such', 'no', 'nor', 'not', 'only', 'own',
+    'same', 'so', 'than', 'too', 'very', 'just', 'and', 'but', 'if', 'or',
+    'because', 'until', 'while', 'against', 'between', 'into', 'through',
+    'during', 'before', 'after', 'above', 'below', 'off', 'it', 'its',
+    'this', 'that', 'these', 'those', 'i', 'you', 'your', 'am', 'we', 'they',
+}
+
 def _keyword_match(expected, actual):
+    """Heuristic answer scorer: require near-complete expected-content coverage."""
     if expected.strip() == actual.strip():
         return True
-    def extract(text):
+
+    def words(text):
         text = text.lower()
         text = re.sub(r'[^\w\s]', ' ', text)
-        words = text.split()
-        stopwords = {'the', 'a', 'an', 'is', 'are', 'was', 'were', 'be', 'been', 'being', 'have', 'has', 'had', 'do', 'does', 'did', 'will', 'would', 'could', 'should', 'may', 'might', 'must', 'can', 'to', 'of', 'in', 'on', 'at', 'by', 'for', 'with', 'about', 'as', 'from', 'up', 'down', 'out', 'over', 'under', 'again', 'further', 'then', 'once', 'here', 'there', 'when', 'where', 'why', 'how', 'all', 'any', 'both', 'each', 'few', 'more', 'most', 'other', 'some', 'such', 'no', 'nor', 'not', 'only', 'own', 'same', 'so', 'than', 'too', 'very', 'just', 'and', 'but', 'if', 'or', 'because', 'until', 'while', 'against', 'between', 'into', 'through', 'during', 'before', 'after', 'above', 'below', 'off'}
-        return [w for w in words if w not in stopwords and len(w) > 1]
-    exp_keys = set(extract(expected))
-    act_keys = set(extract(actual))
-    if not exp_keys:
-        return False
-    overlap = exp_keys & act_keys
-    return len(overlap) >= len(exp_keys) * 0.5
+        return [w for w in text.split() if w]
+
+    def content(ws):
+        return [w for w in ws if w not in _KEYWORD_STOPWORDS and len(w) > 1]
+
+    exp_all = words(expected)
+    act_all = words(actual)
+    if not exp_all:
+        return not act_all
+    exp_keys = set(content(exp_all))
+    act_keys = set(content(act_all))
+    if exp_keys:
+        overlap = exp_keys & act_keys
+        coverage = len(overlap) / len(exp_keys)
+        return coverage >= 0.8
+    # Expected answer consists only of short/stop words: require all its words.
+    act_set = set(act_all)
+    return all(w in act_set for w in exp_all)
 
 def load_expert_model(name):
     if NP is None or TOK is None:
         return None
-    if name in _model_cache:
-        return _model_cache[name]
     cfg = read_experts_config()
     for entry in cfg.get('experts', []):
         if entry['name'] == name:
             model_path = os.path.join(DATA, entry.get('file', ''))
-            if os.path.exists(model_path):
-                try:
-                    model = JoeBrain.load(model_path)
-                    _model_cache[name] = model
-                    if len(_model_cache) > 10:
-                        _model_cache.clear()
-                    return model
-                except Exception:
-                    return None
+            try:
+                st = os.stat(model_path)
+            except OSError:
+                with _model_cache_lock:
+                    _model_cache.pop(name, None)
+                return None
+            sig = (st.st_mtime_ns, st.st_size)
+            with _model_cache_lock:
+                cached = _model_cache.get(name)
+                if cached and cached[0] == model_path and cached[1] == sig:
+                    return cached[2]
+            try:
+                model = JoeBrain.load(model_path)
+            except Exception:
+                with _model_cache_lock:
+                    _model_cache.pop(name, None)
+                return None
+            with _model_cache_lock:
+                _model_cache[name] = (model_path, sig, model)
+            return model
     return None
 
-def build_test_prompt(msg):
+def build_test_prompt(msg, seq_len=1024):
+    try:
+        seq_len = max(8, int(seq_len))
+    except (TypeError, ValueError):
+        seq_len = 1024
     new_turn = f"User: {msg}\nJoe:"
-    new_ids = TOK.encode(new_turn)
-    budget = 1024 - len(new_ids) - 2
-    if len(new_ids) > budget:
-        msg = msg[:max(1, budget - 4)]
+    ids = TOK.encode(new_turn)
+    if len(ids) >= seq_len:
+        framing = TOK.encode("User: \nJoe:")
+        keep = max(1, seq_len - len(framing))
+        msg_ids = TOK.encode(msg)
+        msg = TOK.decode(msg_ids[:keep])
         new_turn = f"User: {msg}\nJoe:"
-        new_ids = TOK.encode(new_turn)
+        # Guard against tokenization differences after decoding.
+        while len(TOK.encode(new_turn)) >= seq_len and len(msg) > 1:
+            msg = msg[:max(1, len(msg) // 2)]
+            new_turn = f"User: {msg}\nJoe:"
     return new_turn
 
 def _load_qa_pairs(name):
@@ -2057,9 +2192,14 @@ class TrainingHandler(BaseHTTPRequestHandler):
             self._json({'error': f'unknown expert: {name}'}, 400)
             return
 
+        norm, err = _normalize_training_params(data)
+        if norm is None:
+            self._json({'error': err}, 400)
+            return
+
         with _state_lock:
             # Force-clean stale entries (PID reuse or dead process)
-            if name in training and not is_process_alive(training[name]['pid']):
+            if name in training and not is_process_alive(training[name]['pid'], name):
                 del training[name]
                 lock_path = get_lock_path(name)
                 if os.path.exists(lock_path):
@@ -2069,7 +2209,7 @@ class TrainingHandler(BaseHTTPRequestHandler):
                         pass
 
             # Already running?
-            if name in training and is_process_alive(training[name]['pid']):
+            if name in training and is_process_alive(training[name]['pid'], name):
                 self._json({'error': f'{name} is already training'})
                 return
 
@@ -2081,14 +2221,14 @@ class TrainingHandler(BaseHTTPRequestHandler):
 
             # Under limit? Start immediately
             if count_running() < max_concurrent:
-                ok = _start_training(name, data)
+                ok = _start_training(name, norm)
                 if ok:
                     self._json({'ok': True, 'started': True})
                 else:
                     self._json({'error': f'failed to start {name}'}, 500)
             else:
-                # Add to queue
-                queue.append({'name': name, 'params': data})
+                # Add validated params to queue
+                queue.append({'name': name, 'params': norm})
                 self._json({'ok': True, 'queued': True, 'position': len(queue)})
 
     def _handle_stop_training(self, data):
@@ -2103,68 +2243,109 @@ class TrainingHandler(BaseHTTPRequestHandler):
             self._json({'error': f'invalid expert name: {name}'}, 400)
             return
 
-        result = None
+        lock_path = get_lock_path(name)
+        removed_from_queue = False
+        pid = None
+        stale = False
         with _state_lock:
             # Remove from queue if queued
             for i, item in enumerate(queue):
                 if item['name'] == name:
                     queue.pop(i)
-                    result = {'ok': True, 'removed_from_queue': True}
+                    removed_from_queue = True
+                    break
 
-            process_queue()
-
-            if result is not None:
-                pass  # already set
-            else:
-                # Stop running
-                stopped = False
-                pid = None
-                pid_from_training = False
-                if name in training:
-                    pid = training[name]['pid']
-                    del training[name]
-                    pid_from_training = True
-
-                lock_path = get_lock_path(name)
-                if not pid and os.path.exists(lock_path):
-                    try:
-                        with open(lock_path) as f:
-                            pid = int(f.read().strip())
-                    except (ValueError, OSError):
-                        pass
-
-                # Only kill a pid we own: from the training dict, or a lock
-                # whose cmdline actually matches this expert's train_expert.
-                if pid and is_process_alive(pid) and (pid_from_training or _lock_owned_by(name, pid)):
-                    try:
-                        os.killpg(os.getpgid(pid), signal.SIGTERM)
-                        stopped = True
-                    except (ProcessLookupError, OSError):
-                        pass
-
-                if stopped:
-                    just_stopped[name] = time.time()
-                    # Wait (up to ~10s) for the pid to actually exit BEFORE
-                    # removing the lock, so it can't be re-adopted mid-death.
-                    try:
-                        child_popens.pop(pid, None)
-                    except Exception:
-                        pass
-                    for _ in range(20):
-                        if not is_process_alive(pid):
-                            break
-                        time.sleep(0.5)
-                    if os.path.exists(lock_path):
-                        try:
-                            os.remove(lock_path)
-                        except OSError:
-                            pass
-                    process_queue()
-                    result = {'ok': True}
+            # Determine target PID from training dict or lock file.
+            if name in training:
+                cand = training[name]['pid']
+                if is_process_alive(cand, name) and _lock_owned_by(name, cand):
+                    pid = cand
                 else:
-                    result = {'error': f'{name} is not training'}
+                    del training[name]
+                    stale = True
+            if pid is None and os.path.exists(lock_path):
+                try:
+                    with open(lock_path) as f:
+                        cand = int(f.read().strip())
+                    if is_process_alive(cand, name) and _lock_owned_by(name, cand):
+                        pid = cand
+                    else:
+                        stale = True
+                except (ValueError, OSError):
+                    stale = True
 
-        self._json(result)
+        if pid is None:
+            # Clean up dead/stale ownership records only; never signal an
+            # unverified PID.
+            with _state_lock:
+                if name in training and not is_process_alive(training[name]['pid'], name):
+                    del training[name]
+                if stale and os.path.exists(lock_path):
+                    try:
+                        os.remove(lock_path)
+                    except OSError:
+                        pass
+                process_queue()
+            if removed_from_queue:
+                self._json({'ok': True, 'removed_from_queue': True})
+            else:
+                self._json({'error': f'{name} is not training'})
+            return
+
+        # Stop outside _state_lock so other requests are not blocked ~10s.
+        just_stopped[name] = time.time()
+        pgid = None
+        try:
+            pgid = os.getpgid(pid)
+        except (ProcessLookupError, OSError):
+            pass
+        if pgid is not None:
+            # SIGCONT revives SIGSTOPped jobs so they can handle SIGTERM.
+            for sig in (signal.SIGCONT, signal.SIGTERM):
+                try:
+                    os.killpg(pgid, sig)
+                except (ProcessLookupError, OSError):
+                    pass
+        for _ in range(20):
+            if not is_process_alive(pid, name):
+                break
+            time.sleep(0.5)
+        if is_process_alive(pid, name):
+            if pgid is not None:
+                try:
+                    os.killpg(pgid, signal.SIGKILL)
+                except (ProcessLookupError, OSError):
+                    pass
+            for _ in range(10):
+                if not is_process_alive(pid, name):
+                    break
+                time.sleep(0.2)
+        exited = not is_process_alive(pid, name)
+
+        if not exited:
+            # Keep ownership info/lock so the user can retry; do not report success.
+            self._json({'error': f'failed to stop {name}; pid {pid} is still alive'}, 500)
+            return
+
+        with _state_lock:
+            if name in training and training[name].get('pid') == pid:
+                del training[name]
+            child_popens.pop(pid, None)
+            # Only remove the lock if it still refers to the pid we stopped.
+            try:
+                with open(lock_path) as f:
+                    lock_pid = int(f.read().strip())
+                if lock_pid == pid:
+                    os.remove(lock_path)
+            except (ValueError, OSError):
+                pass
+            process_queue()
+        just_stopped[name] = time.time()
+        _notify_async(f"Training stopped for {name}")
+        if removed_from_queue:
+            self._json({'ok': True, 'removed_from_queue': True})
+        else:
+            self._json({'ok': True})
 
     def _handle_queue_update(self, data):
         global max_concurrent
@@ -2172,11 +2353,28 @@ class TrainingHandler(BaseHTTPRequestHandler):
             new_max = data.get('max_concurrent')
             if new_max is not None:
                 try:
-                    new_max = max(1, min(6, int(new_max)))
+                    new_max = int(new_max)
                 except (TypeError, ValueError):
-                    new_max = max_concurrent
+                    self._json({'error': 'invalid max_concurrent'}, 400)
+                    return
+                if new_max < 0 or new_max > 6:
+                    self._json({'error': 'max_concurrent must be between 0 and 6'}, 400)
+                    return
+                confirm_stop = bool(data.get('confirm_stop') or data.get('confirmed'))
+                running = [n for n in training if is_process_alive(training[n]['pid'], n)]
+                if new_max > 0 and len(running) > new_max and not confirm_stop:
+                    excess = len(running) - new_max
+                    self._json({
+                        'error': f'lowering max_concurrent to {new_max} would stop '
+                                 f'{excess} running job(s): {", ".join(running)}; '
+                                 'resend with confirm_stop=true to confirm',
+                        'requires_confirmation': True,
+                        'running': running,
+                        'current_max': max_concurrent,
+                    }, 409)
+                    return
                 max_concurrent = new_max
-                process_queue()
+                process_queue(stop_excess=bool(confirm_stop and new_max > 0))
             payload = {'ok': True, 'max_concurrent': max_concurrent, 'queue': [i['name'] for i in queue]}
         self._json(payload)
 
@@ -2222,7 +2420,7 @@ class TrainingHandler(BaseHTTPRequestHandler):
         if history:
             prompt = build_prompt(history, msg, window=window, seq_len=model.T)
         else:
-            prompt = build_test_prompt(msg)
+            prompt = build_test_prompt(msg, seq_len=model.T)
         # Sampling params (feats 11/60): temp=0 -> greedy streaming; else generate_variant
         temperature = 1.0
         top_k = 40
@@ -2374,7 +2572,7 @@ class TrainingHandler(BaseHTTPRequestHandler):
         results = []
         correct = 0
         for history, question, expected in query_set:
-            prompt = build_prompt(history, question, window=window, seq_len=model.T) if history else build_test_prompt(question)
+            prompt = build_prompt(history, question, window=window, seq_len=model.T) if history else build_test_prompt(question, seq_len=model.T)
             actual = ''
             try:
                 actual = generate_test_answer(model, prompt, temperature, top_k, max_new)
@@ -2395,6 +2593,8 @@ class TrainingHandler(BaseHTTPRequestHandler):
 
         total = len(results)
         accuracy = (correct / total * 100) if total > 0 else 0
+        held_out = (source == 'test')
+        passed = bool(held_out and accuracy >= sconf['pass_pct'])
 
         try:
             _append_eval(name, {
@@ -2404,6 +2604,10 @@ class TrainingHandler(BaseHTTPRequestHandler):
                 'total': total,
                 'accuracy': accuracy,
                 'source': source,
+                'held_out': held_out,
+                'eligible_for_pass': held_out,
+                'pass_pct': sconf['pass_pct'],
+                'passed': passed,
             })
         except Exception as e:
             print(f"ERROR: persist eval for {name}: {e}", flush=True)
@@ -2411,12 +2615,14 @@ class TrainingHandler(BaseHTTPRequestHandler):
         self._json({
             'name': name,
             'source': source,
+            'held_out': held_out,
             'available': available,
             'sampled': len(query_set),
             'correct': correct,
             'total': total,
             'accuracy': round(accuracy, 1),
             'pass_pct': sconf['pass_pct'],
+            'passed': passed,
             'seed': seed_val,
             'results': results,
         })
@@ -2471,13 +2677,15 @@ class TrainingHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
         accuracy = 0.0
+        correct = 0
+        total = len(query_set)
+        held_out = (source == 'test')
+        completed = False
         try:
-            correct = 0
-            total = len(query_set)
             count = 0
             for history, question, expected in query_set:
                 count += 1
-                prompt = build_prompt(history, question, window=window, seq_len=model.T) if history else build_test_prompt(question)
+                prompt = build_prompt(history, question, window=window, seq_len=model.T) if history else build_test_prompt(question, seq_len=model.T)
                 actual = ''
                 tok_count = 0
                 q_start = time.time()
@@ -2494,6 +2702,7 @@ class TrainingHandler(BaseHTTPRequestHandler):
                 event = json.dumps({
                     'count': count,
                     'source': source,
+                    'held_out': held_out,
                     'available': available,
                     'question': question,
                     'expected': expected,
@@ -2513,10 +2722,14 @@ class TrainingHandler(BaseHTTPRequestHandler):
                 self.wfile.flush()
 
             accuracy = round((correct / total * 100) if total else 0, 1)
+            passed = bool(held_out and accuracy >= pass_pct)
             done = json.dumps({'done': True, 'correct': correct, 'total': total,
-                               'accuracy': accuracy, 'pass_pct': pass_pct, 'seed': seed_val})
+                               'accuracy': accuracy, 'pass_pct': pass_pct,
+                               'source': source, 'held_out': held_out,
+                               'passed': passed, 'seed': seed_val})
             self.wfile.write(f'data: {done}\n\n'.encode())
             self.wfile.flush()
+            completed = True
         except Exception as e:
             try:
                 err_data = json.dumps({'done': True, 'error': str(e)[:500]})
@@ -2525,18 +2738,23 @@ class TrainingHandler(BaseHTTPRequestHandler):
             except Exception:
                 pass
 
-        # Persist result to data/_eval/{name}.json (feature 1: suite persistence/history)
-        try:
-            _append_eval(name, {
-                'ts': time.time(),
-                'seed': seed_val,
-                'correct': correct,
-                'total': total,
-                'accuracy': accuracy,
-                'source': source,
-            })
-        except Exception as e:
-            print(f"ERROR: persist eval for {name}: {e}", flush=True)
+        # Persist only completed runs; never write partial/0% records on error.
+        if completed:
+            try:
+                _append_eval(name, {
+                    'ts': time.time(),
+                    'seed': seed_val,
+                    'correct': correct,
+                    'total': total,
+                    'accuracy': accuracy,
+                    'source': source,
+                    'held_out': held_out,
+                    'eligible_for_pass': held_out,
+                    'pass_pct': pass_pct,
+                    'passed': bool(held_out and accuracy >= pass_pct),
+                })
+            except Exception as e:
+                print(f"ERROR: persist eval for {name}: {e}", flush=True)
 
 
     def _handle_evals(self, name=''):
@@ -2743,7 +2961,7 @@ class TrainingHandler(BaseHTTPRequestHandler):
                     if history:
                         prompt = build_prompt(history, msg, seq_len=model.T)
                     else:
-                        prompt = build_test_prompt(msg)
+                        prompt = build_test_prompt(msg, seq_len=model.T)
                     entry['reply'] = ''.join(generate_stream(model, prompt, 150))
             except Exception as ex:
                 entry['error'] = str(ex)[:300]
@@ -2767,8 +2985,8 @@ class TrainingHandler(BaseHTTPRequestHandler):
                 raise
             logf.close()
             child_popens[proc.pid] = proc
-            _router_state['tried'] = False
-            _router_state['obj'] = None
+            # Keep serving the old router until the new file appears; load_router
+            # refreshes by (mtime,size) automatically.
             self._json({'ok': True, 'pid': proc.pid, 'log': log_path})
         except Exception as ex:
             self._json({'error': f'failed to start router training: {ex}'}, 500)
@@ -2829,7 +3047,7 @@ class TrainingHandler(BaseHTTPRequestHandler):
         with _state_lock:
             for nm in list(training):
                 t = training[nm]
-                if is_process_alive(t['pid']):
+                if is_process_alive(t['pid'], nm):
                     try:
                         os.kill(t['pid'], sig)
                         t['paused'] = paused
@@ -2850,7 +3068,7 @@ class TrainingHandler(BaseHTTPRequestHandler):
             pid = None
             if name in training:
                 pid = training[name]['pid']
-                if not is_process_alive(pid):
+                if not is_process_alive(pid, name):
                     pid = None
             if pid is None:
                 lock_path = get_lock_path(name)
@@ -2858,7 +3076,7 @@ class TrainingHandler(BaseHTTPRequestHandler):
                     try:
                         with open(lock_path) as f:
                             pid = int(f.read().strip())
-                        if not (is_process_alive(pid) and _lock_owned_by(name, pid)):
+                        if not (is_process_alive(pid, name) and _lock_owned_by(name, pid)):
                             pid = None
                     except (ValueError, OSError):
                         pid = None
@@ -2965,7 +3183,7 @@ class TrainingHandler(BaseHTTPRequestHandler):
             max_new = max(1, min(120, int(data.get('max_new', 60))))
         except (TypeError, ValueError):
             max_new = 60
-        prompt = build_test_prompt(msg)
+        prompt = build_test_prompt(msg, seq_len=model.T)
         grid = []
         for t in clean_temps:
             for k in clean_topks:
@@ -3026,11 +3244,30 @@ class TrainingHandler(BaseHTTPRequestHandler):
     def _handle_merge_review(self, data):
         action = (data.get('action') or '').strip()
         args = [sys.executable, os.path.join(BASE, 'training', 'panel_merge_review.py')]
+        chunk_dir = os.path.realpath(os.path.join(DATA, '_gen', 'prompts_mt'))
+        expert_dir = os.path.realpath(os.path.join(DATA, 'experts'))
+
+        def valid_chunk(chunk):
+            if not re.match(r'^[A-Za-z0-9][A-Za-z0-9_.-]*$', chunk or ''):
+                return False
+            if '..' in chunk or '/' in chunk or '\\' in chunk:
+                return False
+            path = os.path.realpath(os.path.join(chunk_dir, f'{chunk}.txt'))
+            return os.path.dirname(path) == chunk_dir
+
+        def valid_expert(expert):
+            if not re.match(r'^[a-z_][a-z0-9_]*$', expert or ''):
+                return False
+            path = os.path.realpath(os.path.join(expert_dir, expert))
+            return os.path.dirname(path) == expert_dir
+
         if action == 'list':
             args += ['--list']
         elif action == 'show':
             chunk = (data.get('chunk') or '').strip()
             if not chunk: self._json({'error': 'missing chunk'}, 400); return
+            if not valid_chunk(chunk):
+                self._json({'error': 'invalid chunk name'}, 400); return
             args += ['--show', chunk]
         elif action == 'verdict':
             chunk = (data.get('chunk') or '').strip()
@@ -3038,12 +3275,24 @@ class TrainingHandler(BaseHTTPRequestHandler):
             verdict = (data.get('verdict') or '').strip()
             if not chunk or idx is None or verdict not in ('ACCEPT','REJECT'):
                 self._json({'error': 'missing chunk/index/verdict'}, 400); return
+            if not valid_chunk(chunk):
+                self._json({'error': 'invalid chunk name'}, 400); return
+            try:
+                idx = int(idx)
+            except (TypeError, ValueError):
+                self._json({'error': 'invalid index'}, 400); return
+            if idx < 0:
+                self._json({'error': 'invalid index'}, 400); return
             reviewer = (data.get('reviewer') or 'v1').strip()
-            args += ['--verdict', chunk, str(int(idx)), verdict]
-            if reviewer: args += ['--reviewer', reviewer]
+            if reviewer not in ('v1', 'v2'):
+                self._json({'error': 'invalid reviewer'}, 400); return
+            args += ['--verdict', chunk, str(idx), verdict]
+            args += ['--reviewer', reviewer]
         elif action == 'merge':
             expert = (data.get('expert') or '').strip()
             if not expert: self._json({'error': 'missing expert'}, 400); return
+            if not valid_expert(expert):
+                self._json({'error': 'invalid expert name'}, 400); return
             args += ['--merge', expert]
         else:
             self._json({'error': 'unknown action'}, 400); return
@@ -3065,12 +3314,26 @@ class TrainingHandler(BaseHTTPRequestHandler):
             self._json({'error': 'invalid name (lowercase _/digits, start with letter)'}, 400); return
         steps = data.get('steps')
         force = bool(data.get('force', False))
+        expert_dir = os.path.join(DATA, 'experts', new_name)
+        if force and os.path.exists(expert_dir):
+            confirm = data.get('confirm_overwrite')
+            if not (confirm is True or confirm == new_name):
+                self._json({
+                    'error': f'expert {new_name} already exists; overwrite requires '
+                             'confirm_overwrite set to the expert name',
+                    'requires_confirmation': True,
+                    'expert': new_name,
+                }, 409)
+                return
         args = [sys.executable, os.path.join(BASE, 'training', 'panel_wizard.py'), '--new-name', new_name]
         if steps:
             try:
-                args += ['--steps', str(int(steps))]
+                steps = int(steps)
             except (TypeError, ValueError):
                 self._json({'error': 'invalid steps'}, 400); return
+            if steps < 1:
+                self._json({'error': 'steps must be >= 1'}, 400); return
+            args += ['--steps', str(steps)]
         if force: args += ['--force']
         try:
             r = subprocess.run(args, capture_output=True, text=True, timeout=300)
@@ -3128,7 +3391,7 @@ if __name__ == '__main__':
         pass
 
     sync_state()
-    running = [n for n in training if is_process_alive(training[n]['pid'])]
+    running = [n for n in training if is_process_alive(training[n]['pid'], n)]
     if running:
         print(f"Detected running training: {', '.join(running)}")
 
