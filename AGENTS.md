@@ -110,6 +110,8 @@ pipeline.
   credentials.
 - When fixing a GitHub issue, close it after the fix is verified and pushed,
   with a brief reference to the commit.
+- Subagents must not commit, push, or close/mark issues complete unless
+  explicitly told to; the main agent reviews and handles that.
 - This whole-repository default includes existing working-tree changes unless
   the user limits the requested scope. Preserve and inspect changes before
   staging; do not discard them.
