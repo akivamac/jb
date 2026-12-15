@@ -14,6 +14,7 @@ EXPERTS = ['greeting', 'emotion', 'knowledge', 'coding', 'cot', 'python', 'horse
 EXPERT_DIR = os.path.join(os.path.dirname(__file__), '..', 'data', 'experts')
 ROUTER_PATH = os.path.join(os.path.dirname(__file__), '..', 'data', 'router', 'router.npz')
 SEQ_LEN = 64
+PAD_ID = -1  # explicit sentinel; token ID 0 is the real newline token
 TARGET_PER_CLASS = 300
 
 
@@ -208,7 +209,7 @@ def build_dataset(tokenizer):
             continue
         if len(ids) > SEQ_LEN:
             ids = ids[:SEQ_LEN]
-        padded = ids + [0] * (SEQ_LEN - len(ids))
+        padded = ids + [PAD_ID] * (SEQ_LEN - len(ids))
         X.append(padded)
         onehot = np.zeros(len(EXPERTS), dtype=np.float32)
         onehot[label] = 1.0
@@ -244,7 +245,7 @@ def train():
     X_val, Y_val = X[perm[split:]], Y[perm[split:]]
     print(f"Train: {len(X_train)}, Val: {len(X_val)}")
 
-    model = RouterNet(vocab_size=2000, embed_dim=128, n_experts=len(EXPERTS), seq_len=SEQ_LEN)
+    model = RouterNet(vocab_size=2000, embed_dim=128, n_experts=len(EXPERTS), seq_len=SEQ_LEN, pad_id=PAD_ID)
     print(f"Router params: {model.count_params():,}")
 
     lr = 1e-3
@@ -272,16 +273,26 @@ def train():
 
             # Backward
             T = len(x_batch[i])
-            x_emb = model.p['wte'][x_batch[i]] + model.p['wpe'][:T]
+            seq = x_batch[i]
+            mask_bool = (seq != PAD_ID)
+            safe_ids = np.where(mask_bool, seq, 0).astype(np.int32)
+            x_emb = model.p['wte'][safe_ids] + model.p['wpe'][:T]
             # Masked mean + max pooling (must mirror forward)
             C = model.C
-            mask = (x_batch[i] != 0).astype(np.float32)
-            n = mask.sum()
-            if n == 0:
-                n = 1
-            h_mean = (x_emb * mask[:, None]).sum(axis=0) / n
-            x_masked = np.where(mask[:, None] > 0, x_emb, -1e9)
-            h_max = x_masked.max(axis=0)
+            if mask_bool.any() and mask_bool.all():
+                h_mean = x_emb.mean(axis=0)
+                h_max = x_emb.max(axis=0)
+                x_masked = x_emb
+            elif mask_bool.any():
+                mask = mask_bool.astype(np.float32)
+                n = mask.sum()
+                h_mean = (x_emb * mask[:, None]).sum(axis=0) / n
+                x_masked = np.where(mask[:, None] > 0, x_emb, -1e9)
+                h_max = x_masked.max(axis=0)
+            else:
+                h_mean = np.zeros(C, dtype=np.float32)
+                h_max = np.zeros(C, dtype=np.float32)
+                x_masked = x_emb
             h = np.concatenate([h_mean, h_max])
 
             mean1 = h.mean(); var1 = h.var()
@@ -343,12 +354,18 @@ def train():
 
             # Masked mean-pool backward: d_x += d_h_mean / n for real rows only
             d_x = np.zeros_like(x_emb)
-            d_x += (mask[:, None] / n) * d_h_mean
-            # Masked max-pool backward: d_x at the argmax row among real tokens, per dim
-            amax = np.argmax(x_masked, axis=0)
-            d_x[amax, np.arange(C)] += d_h_max
+            if mask_bool.any():
+                if mask_bool.all():
+                    d_x += d_h_mean / T
+                else:
+                    mask = mask_bool.astype(np.float32)
+                    n = mask.sum()
+                    d_x += (mask[:, None] / n) * d_h_mean
+                # Masked max-pool backward: d_x at the argmax row among real tokens, per dim
+                amax = np.argmax(x_masked, axis=0)
+                d_x[amax, np.arange(C)] += d_h_max
 
-            grads['wte'][x_batch[i]] += d_x
+            np.add.at(grads['wte'], safe_ids, d_x)
             grads['wpe'][:T] += d_x
 
         # Gradient clipping by total norm

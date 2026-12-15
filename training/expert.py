@@ -49,6 +49,21 @@ class ExpertRegistry:
         if not self.experts:
             raise RuntimeError(f"No experts found in {self.data_dir}. Check experts.json and expert .npz files.")
 
+        # Ensembling blends logits by token ID, so all experts must share the
+        # same vocabulary and have a usable sequence length.
+        base = self.experts[0]
+        base_vocab = getattr(base['model'], 'vocab_size', None)
+        for entry in self.experts:
+            model = entry['model']
+            vocab = getattr(model, 'vocab_size', None)
+            if vocab != base_vocab:
+                raise ValueError(
+                    f"Expert '{entry['name']}' vocab_size {vocab} differs from "
+                    f"'{base['name']}' vocab_size {base_vocab}; cannot ensemble"
+                )
+            if getattr(model, 'T', 0) <= 0:
+                raise ValueError(f"Expert '{entry['name']}' has invalid sequence length T={getattr(model, 'T', None)}")
+
         print(f"[ExpertRegistry] {len(self.experts)} expert(s) loaded")
 
     def quality_check(self, logits):
@@ -79,9 +94,9 @@ class ExpertRegistry:
         if max_prob < min_prob:
             passed = False
 
-        # Simple repetition check: if top-3 token probs are all same
+        # Simple repetition check: if the top two token probs are tied and dominant
         sorted_probs = np.sort(probs)[::-1]
-        if len(sorted_probs) >= 3 and abs(sorted_probs[0] - sorted_probs[1]) < 1e-6 and sorted_probs[0] > 0.3:
+        if len(sorted_probs) >= 2 and abs(sorted_probs[0] - sorted_probs[1]) < 1e-6 and sorted_probs[0] > 0.3:
             passed = False
 
         return passed, max_prob
@@ -93,6 +108,12 @@ class ExpertRegistry:
         experts dominate over confused ones.
         Returns blended logits.
         """
+        if not all_logits:
+            if self.experts:
+                V = getattr(self.experts[0]['model'], 'vocab_size', 0)
+                return np.zeros(V, dtype=np.float32)
+            raise ValueError("blend_logits called with no logits and no experts loaded")
+
         survivors = [(name, logits) for name, logits, passed in all_logits if passed]
 
         if not survivors:
@@ -119,12 +140,25 @@ class ExpertRegistry:
         stacked = np.stack([l for _, l in survivors])
         return (stacked * weights[:, None]).sum(axis=0)
 
+    def _slice_prompt(self, prompt_ids):
+        """Validate a prompt and trim it to the shared minimum sequence length."""
+        ids = np.asarray(prompt_ids, dtype=np.int32)
+        if ids.ndim != 1:
+            raise ValueError(f"prompt_ids must be 1D, got shape {ids.shape}")
+        if ids.size == 0:
+            raise ValueError("prompt_ids is empty")
+        max_len = self.T
+        if ids.size > max_len:
+            ids = ids[-max_len:]
+        return ids
+
     def run_ensemble(self, prompt_ids):
         """
         Run all experts on the same input, quality filter, blend.
         prompt_ids: (T,) int array
         Returns: (V,) blended logits
         """
+        prompt_ids = self._slice_prompt(prompt_ids)
         results = []
         for expert in self.experts:
             model = expert['model']
@@ -148,6 +182,7 @@ class ExpertRegistry:
         Note: Quality re-check is intentionally skipped during decode
         for performance. All quality filtering is done at prefill time.
         """
+        prompt_ids = self._slice_prompt(prompt_ids)
         all_prefills = []
         for expert in self.experts:
             model = expert['model']
@@ -179,16 +214,17 @@ class ExpertRegistry:
         expert_caches: list of (name, model, kv_cache)
         Returns: (V,) blended logits, updated expert_caches
         """
+        if not expert_caches:
+            print("[ExpertRegistry] WARNING: forward_one_ensemble called with empty expert_caches")
+            V = getattr(self.experts[0]['model'], 'vocab_size', 0) if self.experts else 0
+            return np.zeros(V, dtype=np.float32), []
+
         all_logits = []
         updated = []
         for name, model, kv in expert_caches:
             logits, new_kv = model.forward_one(token_id, position, kv)
             all_logits.append((name, logits, True))  # trust surviving experts
             updated.append((name, model, new_kv))
-
-        # If no experts survived prefill, log a warning
-        if not expert_caches:
-            print("[ExpertRegistry] WARNING: forward_one_ensemble called with empty expert_caches")
 
         blended = self.blend_logits(all_logits)
         return blended, updated

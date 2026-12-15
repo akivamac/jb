@@ -10,6 +10,7 @@ All weights stored in a flat dict so they're easy to export as JSON.
 """
 
 import numpy as np
+from bisect import bisect_right
 import json
 import os
 
@@ -423,10 +424,12 @@ class JoeBrain:
         kv_cache: list of {'k': (H, T, hd), 'v': (H, T, hd)} per layer
         """
         logits, cache = self.forward(idx)
+        ctx_ids = [int(t) for t in np.asarray(idx).reshape(-1)]
         # forward keeps batched cache as (1, H, T, hd) for unbatched input; squeeze batch
         kv_cache = [
             {'k': cache['block_caches'][i]['k'][0].copy(),   # (H, T, hd)
-             'v': cache['block_caches'][i]['v'][0].copy()}
+             'v': cache['block_caches'][i]['v'][0].copy(),
+             '_ids': ctx_ids}
             for i in range(self.L)
         ]
         return logits[-1], kv_cache
@@ -435,14 +438,42 @@ class JoeBrain:
         """
         Single-token forward pass using KV cache. No backward support.
         token_id: int
-        position: int (absolute position index, capped at seq_len-1)
-        kv_cache: list of {'k': (H, past, hd), 'v': (H, past, hd)}
+        position: int (position index if kv_cache has no token history)
+        kv_cache: list of {'k': (H, past, hd), 'v': (H, past, hd)} per layer
         Returns: logits (V,), new_kv_cache
+
+        Positions are relative to the current window of at most T tokens,
+        matching full-forward on ids[-T:]. When the window slides, K/V are
+        rebuilt from the last T tokens so old positions are never reused.
         """
+        token_id = int(token_id)
         p = self.p
         C, H, L = self.C, self.H, self.L
         hd = C // H
-        pos = max(0, min(position, self.T - 1))
+
+        cached_ids = kv_cache[0].get('_ids') if kv_cache else None
+        if cached_ids is not None:
+            ctx_ids = list(cached_ids)
+            ctx_ids.append(token_id)
+            if len(ctx_ids) > self.T:
+                window = ctx_ids[-self.T:]
+                logits, cache = self.forward(np.array(window, dtype=np.int32))
+                new_kv = [
+                    {'k': cache['block_caches'][i]['k'][0].copy(),
+                     'v': cache['block_caches'][i]['v'][0].copy(),
+                     '_ids': window}
+                    for i in range(self.L)
+                ]
+                return logits[-1], new_kv
+            pos = len(ctx_ids) - 1
+            new_ids = ctx_ids
+        else:
+            pos = int(position)
+            if pos < 0 or pos >= self.T:
+                raise ValueError(
+                    f"position {pos} outside model context window 0..{self.T - 1}"
+                )
+            new_ids = None
 
         x = p['wte'][token_id] + p['wpe'][pos]  # (C,)
         x = x[None, :]  # (1, C)
@@ -465,12 +496,15 @@ class JoeBrain:
                 k_full = k
                 v_full = v
 
-            # Trim to seq_len
             if k_full.shape[1] > self.T:
-                k_full = k_full[:, -self.T:, :]
-                v_full = v_full[:, -self.T:, :]
+                raise ValueError(
+                    f"KV cache length {k_full.shape[1]} exceeds model context window {self.T}"
+                )
 
-            new_kv.append({'k': k_full, 'v': v_full})
+            entry = {'k': k_full, 'v': v_full}
+            if new_ids is not None:
+                entry['_ids'] = new_ids
+            new_kv.append(entry)
 
             scale = 1.0 / np.sqrt(hd)
             # q: (H,1,hd)  k_full: (H,past+1,hd) -> scores: (H,1,past+1)
@@ -556,36 +590,31 @@ class JoeBrain:
         return tokenizer.decode(ids)
 
     def _find_stop(self, tokenizer, ids, prompt_len, STOPS):
-        """Return the token index where a stop sequence ends, or None.
+        """Return the token index where the earliest stop starts, or None.
 
-        Note: Stop sequences may be split across BPE token boundaries,
-        which this mapping cannot detect. A fallback verification is
-        added after token-level mapping.
+        Stop sequences may be split across BPE token boundaries. Character
+        offsets are mapped through cumulative decoded token lengths; a stop
+        starting inside a token cuts before that token so the returned decode
+        excludes the stop.
         """
-        tail = len(ids) - prompt_len
-        if tail < 1:
+        tail_ids = ids[prompt_len:]
+        if not tail_ids:
             return None
-        gen = tokenizer.decode(ids[prompt_len:])
+        gen = tokenizer.decode(tail_ids)
+        best = None
         for stop in STOPS:
-            i = gen.find(stop)
-            if i == -1:
+            if not stop:
                 continue
-            # map char offset back to a token boundary
-            pos = prompt_len
-            for tk in ids[prompt_len:]:
-                t = tokenizer.id_to_token.get(tk, '')
-                if not t:
-                    continue
-                if len(t) > i:
-                    # Verify stop sequence actually exists at computed position
-                    decoded = tokenizer.decode(ids[prompt_len:pos])
-                    if stop in decoded:
-                        return pos
-                    break
-                i -= len(t)
-                pos += 1
-            continue  # try next stop (either broke or completed without finding)
-        return None
+            i = gen.find(stop)
+            if i != -1 and (best is None or i < best):
+                best = i
+        if best is None:
+            return None
+        offsets = [0]
+        for tk in tail_ids:
+            t = tokenizer.id_to_token.get(tk, '?')
+            offsets.append(offsets[-1] + len(t))
+        return prompt_len + bisect_right(offsets, best) - 1
 
     def generate_fast(self, tokenizer, prompt, max_new=120, temperature=0.8):
         """Fast generation using KV cache (prefill + forward_one)."""
@@ -608,7 +637,7 @@ class JoeBrain:
         if cut is not None:
             return tokenizer.decode(ids[:cut])
         for _ in range(max_new - 1):
-            pos = len(ids) - 1
+            pos = min(len(ids) - 1, self.T - 1)
             logits, kv_cache = self.forward_one(ids[-1], pos, kv_cache)
             if temperature <= 0:
                 next_id = int(np.argmax(logits))
