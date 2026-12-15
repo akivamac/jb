@@ -108,6 +108,8 @@ pipeline.
   configured remote after completing the task. If the user explicitly limits
   the push to a subset, push only that subset. Never include secrets or
   credentials.
+- When fixing a GitHub issue, close it after the fix is verified and pushed,
+  with a brief reference to the commit.
 - This whole-repository default includes existing working-tree changes unless
   the user limits the requested scope. Preserve and inspect changes before
   staging; do not discard them.
