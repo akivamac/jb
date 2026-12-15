@@ -96,6 +96,8 @@ pipeline.
 - When the user says something was wrong, record it in the relevant skill as
   "Do not do this" / not wanted.
 - Keep skills and this file small, factual, and easy for new agents to follow.
+- Main-agent-only orchestration rules are in `skills/main-agent-orchestration.md`;
+  do not follow them if you were told you are not the main agent/subagent.
 
 ## Git and data safety
 
