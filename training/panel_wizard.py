@@ -7,11 +7,12 @@ Chains, in order, against the repo checkout:
   1. pretrain on the full corpus:      python3 training/train.py --steps N
   2. grow model capacity:              python3 grow_model.py --new_embed_dim 256 --new_layers 4
   3. seed the new expert:              copy data/model.npz -> data/experts/{name}/{name}.npz
-                                       stage data/train.txt -> data/experts/{name}/dirty-data.txt
-  Training text must be cleaned and agent-reviewed before it enters *_train.txt.
+                                       initialize an empty data/experts/{name}/dirty-data.txt
+  Raw data/train.txt is never copied into candidate intake; candidates must be
+  authored/reviewed through dirty-data.txt and merged only after review.
 
-Refuses to clobber an existing expert unless --force. Emits one JSON step-status
-object per line for the dashboard:
+Refuses to overwrite an existing checkpoint or dirty-data.txt (even with
+--force). Emits one JSON step-status object per line for the dashboard:
   {"step": "<id>", "cmd": "<shell cmd>", "ok": true/false, "error": "..."}
 
 Usage:
@@ -21,6 +22,7 @@ Usage:
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -30,6 +32,7 @@ DATA = os.path.join(REPO, 'data')
 EXPERTS = os.path.join(DATA, 'experts')
 MODEL_NPZ = os.path.join(DATA, 'model.npz')
 TRAIN_TXT = os.path.join(DATA, 'train.txt')
+NAME_RE = re.compile(r'^[a-z_][a-z0-9_]*$')
 
 GROW_DIM = 256   # grown embedded dim per AGENTS.md grown-expert arch
 GROW_LAYERS = 4  # grown layer count
@@ -66,19 +69,33 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--new-name', required=True, help='New expert name (dir under data/experts/)')
     ap.add_argument('--steps', type=int, default=5000, help='Pretrain steps for training/train.py')
-    ap.add_argument('--force', action='store_true', help='Allow overwriting an existing expert dir')
+    ap.add_argument('--force', action='store_true',
+                    help='Allow an existing empty expert dir; never overwrites checkpoint/dirty-data')
     args = ap.parse_args()
 
     name = args.new_name
-    if not name or name != name.strip() or '/' in name or '..' in name:
-        emit('check-name', f'--new-name {name!r}', False, 'invalid expert name (escape chars)')
+    if not isinstance(name, str) or not NAME_RE.fullmatch(name):
+        emit('check-name', f'--new-name {name!r}', False,
+             'invalid expert name (use lowercase letters, digits, underscore; start with letter/underscore)')
         sys.exit(1)
 
-    expert_dir = os.path.join(EXPERTS, name)
-    if os.path.exists(expert_dir) and not args.force:
-        emit('check-name', f'--new-name {name}', False,
-             f'data/experts/{name} already exists; pass --force to overwrite')
+    experts_root = os.path.realpath(EXPERTS)
+    expert_dir = os.path.realpath(os.path.join(EXPERTS, name))
+    if os.path.dirname(expert_dir) != experts_root:
+        emit('check-name', f'--new-name {name!r}', False, 'invalid expert path')
         sys.exit(1)
+    dst_model = os.path.join(expert_dir, f'{name}.npz')
+    dst_dirty = os.path.join(expert_dir, 'dirty-data.txt')
+    if os.path.exists(expert_dir):
+        if not args.force:
+            emit('check-name', f'--new-name {name}', False,
+                 f'data/experts/{name} already exists; choose a new name')
+            sys.exit(1)
+        if os.path.exists(dst_model) or os.path.exists(dst_dirty):
+            emit('check-name', f'--new-name {name}', False,
+                 f'data/experts/{name} already has a checkpoint or dirty-data.txt; '
+                 'refusing to overwrite existing expert data')
+            sys.exit(1)
 
     # Step 0: corpus (only if missing)
     if not os.path.exists(TRAIN_TXT):
@@ -109,23 +126,24 @@ def main():
     if rc != 0:
         sys.exit(1)
 
-    # Step 3: seed the new expert dir
+    # Step 3: seed the new expert dir. Never copy raw train.txt into candidate
+    # intake; candidates must be authored/reviewed through dirty-data.txt.
     os.makedirs(expert_dir, exist_ok=True)
     errors = []
-    dst_model = os.path.join(expert_dir, f'{name}.npz')
-    dst_dirty = os.path.join(expert_dir, 'dirty-data.txt')
     if not os.path.exists(MODEL_NPZ):
         errors.append(f'{MODEL_NPZ} missing')
+    elif os.path.exists(dst_model):
+        errors.append(f'{dst_model} already exists; refusing to overwrite')
     else:
         shutil.copy2(MODEL_NPZ, dst_model)
-    if os.path.exists(TRAIN_TXT):
-        shutil.copy2(TRAIN_TXT, dst_dirty)
-    else:
+    if not os.path.exists(TRAIN_TXT):
         errors.append(f'{TRAIN_TXT} missing')
+    if not os.path.exists(dst_dirty):
+        open(dst_dirty, 'w', encoding='utf-8').close()
     if errors:
-        emit('seed', 'copy model.npz + train.txt to dirty-data.txt', False, '; '.join(errors))
+        emit('seed', 'seed model.npz and empty dirty-data.txt', False, '; '.join(errors))
         sys.exit(1)
-    emit('seed', f'cp model.npz -> {dst_model}; stage train.txt -> {dst_dirty}', True)
+    emit('seed', f'cp model.npz -> {dst_model}; initialize empty dirty-data.txt -> {dst_dirty}', True)
     print(json_dumps({'step': 'done', 'expert': name, 'model': dst_model,
                       'dirty_data': dst_dirty, 'ok': True}), flush=True)
 

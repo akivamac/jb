@@ -363,6 +363,276 @@ class WorkerCompletionTests(unittest.TestCase):
             self.assertIn("Joe: Hi!", saved)
 
 
+class ParserSafetyTests(unittest.TestCase):
+    def test_unclosed_append_is_discarded_on_parser_reset(self):
+        with tempfile.TemporaryDirectory() as temp:
+            dirty = Path(temp) / "dirty-data.txt"
+            parser = AppendParser(dirty, "test")
+            parser.feed("<append>User: Truncated?\nJoe: partial")
+            parser.reset()
+            self.assertFalse(dirty.exists())
+            self.assertEqual(parser.saved_blocks, 0)
+
+    def test_worker_discards_unclosed_response_and_caps_invalid_retries(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "greeting").mkdir()
+            brief = root / "brief.md"
+            brief.write_text("Create one greeting example.", encoding="utf-8")
+            runner = DirtyDataRunner(
+                SimpleNamespace(model="test-model"),
+                enter_queue=None,
+            )
+            calls = []
+
+            def response(_prompt, on_content):
+                calls.append(1)
+                on_content("<append>User: Truncated?\nJoe: partial")
+
+            with patch.object(generate_dirty_data, "EXPERTS_DIR", root), \
+                    patch.object(runner, "request", side_effect=response):
+                completed = runner.generate_worker(
+                    brief, "greeting", "/usr/bin/opencode"
+                )
+
+            self.assertFalse(completed)
+            self.assertEqual(len(calls), generate_dirty_data.MAX_INVALID_OUTPUT_ATTEMPTS)
+            self.assertFalse((root / "greeting" / "dirty-data.txt").exists())
+
+    def test_worker_resets_parser_after_api_error(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "greeting").mkdir()
+            brief = root / "brief.md"
+            brief.write_text("Create one greeting example.", encoding="utf-8")
+            runner = DirtyDataRunner(
+                SimpleNamespace(model="test-model"),
+                enter_queue=None,
+            )
+            retry_queue = SimpleNamespace(
+                wait_enter_or_seconds=lambda *a, **k: False
+            )
+            calls = []
+
+            def response(_prompt, on_content):
+                calls.append(1)
+                if len(calls) == 1:
+                    on_content("<append>User: Old?\nJoe: partial")
+                    raise generate_dirty_data.ApiError(503, "server error")
+                on_content("<append>User: New?\nJoe: Newans\n</append>")
+
+            with patch.object(generate_dirty_data, "EXPERTS_DIR", root), \
+                    patch.object(runner, "request", side_effect=response), \
+                    patch.object(runner, "retry_for_api_error",
+                                 return_value=("wait_server", 0)), \
+                    patch.object(generate_dirty_data, "probe_internet"), \
+                    patch.object(runner, "enter_queue", retry_queue):
+                completed = runner.generate_worker(
+                    brief, "greeting", "/usr/bin/opencode"
+                )
+
+            self.assertTrue(completed)
+            saved = (root / "greeting" / "dirty-data.txt").read_text(encoding="utf-8")
+            self.assertNotIn("Old?", saved)
+            self.assertIn("User: New?\nJoe: Newans", saved)
+
+    def test_worker_does_not_retry_or_duplicate_after_cutoff(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "greeting").mkdir()
+            brief = root / "brief.md"
+            brief.write_text("Create one greeting example.", encoding="utf-8")
+            runner = DirtyDataRunner(
+                SimpleNamespace(model="test-model", target_lines=2, hard_lines=4),
+                enter_queue=None,
+            )
+            calls = []
+
+            def response(_prompt, on_content):
+                calls.append(1)
+                on_content("<append>User: Q1?\nJoe: A1\n\nUser: Q2?\nJoe: A2\n")
+
+            with patch.object(generate_dirty_data, "EXPERTS_DIR", root), \
+                    patch.object(runner, "request", side_effect=response):
+                completed = runner.generate_worker(
+                    brief, "greeting", "/usr/bin/opencode"
+                )
+
+            self.assertTrue(completed)
+            self.assertEqual(len(calls), 1)
+            saved = (root / "greeting" / "dirty-data.txt").read_text(encoding="utf-8")
+            self.assertIn("User: Q1?\nJoe: A1", saved)
+            self.assertNotIn("Q2?", saved)
+
+    def test_parsers_for_same_path_share_lock(self):
+        with tempfile.TemporaryDirectory() as temp:
+            dirty = Path(temp) / "dirty-data.txt"
+            first = AppendParser(dirty, "one")
+            second = AppendParser(dirty, "two")
+            self.assertIs(first.dirty_lock, second.dirty_lock)
+
+    def test_discover_targets_rejects_traversal_and_outside_brief(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            experts = root / "data" / "experts"
+            briefs = experts / "tree" / "training_briefs"
+            briefs.mkdir(parents=True)
+            brief = briefs / "b.md"
+            brief.write_text("brief", encoding="utf-8")
+            (root / "data" / "experts.json").write_text(
+                json.dumps({"experts": [{"name": "tree", "enabled": True}]}),
+                encoding="utf-8",
+            )
+            outside = root / "outside.md"
+            outside.write_text("brief", encoding="utf-8")
+
+            with patch.object(generate_dirty_data, "REPO", root), \
+                    patch.object(generate_dirty_data, "EXPERTS_DIR", experts):
+                args = SimpleNamespace(expert=["../tree"], all_briefs=True, brief=[])
+                with self.assertRaises(ValueError):
+                    discover_targets(args)
+                args = SimpleNamespace(expert=["tree"], all_briefs=False,
+                                       brief=[str(outside)])
+                with self.assertRaises(ValueError):
+                    discover_targets(args)
+                args = SimpleNamespace(expert=["tree"], all_briefs=True, brief=[])
+                self.assertEqual(discover_targets(args), [("tree", brief.resolve())])
+
+
+class DataSafetyTests(unittest.TestCase):
+    def test_merge_validator_accepts_context_blocks_and_hash_continuations(self):
+        import merge_dirty_data
+        self.assertTrue(merge_dirty_data.valid_block(
+            ["prev:", "Joe: old", "User: no", "train:", "User: q", "Joe: a"]
+        ))
+        self.assertTrue(merge_dirty_data.valid_block(
+            ["User: q", "Joe: a", "# heading", "more"]
+        ))
+        self.assertFalse(merge_dirty_data.valid_block(
+            ["User: q", "Joe: a", "train:", "User: q2", "Joe: a2"]
+        ))
+        self.assertFalse(merge_dirty_data.valid_block(["User: q", "Joe: "]))
+        blocks = merge_dirty_data.parse_blocks(
+            "# header\n\nUser: q\nJoe: a\n# continuation\n\nUser: q2\nJoe: a2\n"
+        )
+        self.assertEqual(blocks, [
+            ["User: q", "Joe: a", "# continuation"],
+            ["User: q2", "Joe: a2"],
+        ])
+
+    def test_merge_dirty_data_adds_separator_newline(self):
+        import hashlib
+        import merge_dirty_data
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            expert = base / "tree"
+            expert.mkdir()
+            dirty = expert / "dirty-data.txt"
+            dirty.write_text("User: new?\nJoe: newans\n", encoding="utf-8")
+            digest = hashlib.sha256(dirty.read_bytes()).hexdigest()
+            (expert / "dirty-data.review.txt").write_text(
+                f"Reviewer: agent\nSHA256: {digest}\n0:ACCEPT\n",
+                encoding="utf-8",
+            )
+            train = expert / "tree_train.txt"
+            train.write_text("User: old?\nJoe: oldans", encoding="utf-8")
+            with patch.object(merge_dirty_data, "BASE", str(base)):
+                merge_dirty_data.merge("tree")
+            self.assertEqual(
+                train.read_text(encoding="utf-8"),
+                "User: old?\nJoe: oldans\nUser: new?\nJoe: newans\n\n",
+            )
+
+    def test_panel_review_reject_override_hash_binding_and_traversal(self):
+        import training.panel_merge_review as review
+        with tempfile.TemporaryDirectory() as temp:
+            gen = Path(temp)
+            chunks = gen / "prompts_mt"
+            reviews = gen / "prompts_review_mt"
+            chunks.mkdir()
+            reviews.mkdir()
+            base = gen / "experts"
+            (base / "tree").mkdir(parents=True)
+            (base / "tree" / "tree_train.txt").write_text("", encoding="utf-8")
+            chunk = "tree_1"
+            chunk_file = chunks / f"{chunk}.txt"
+            chunk_file.write_text(
+                "User: Q1\nJoe: A1\nUser: Q2\nJoe: A2\n\nUser: Q3\nJoe: A3\n",
+                encoding="utf-8",
+            )
+            with patch.object(review, "CHUNK_DIR", str(chunks)), \
+                    patch.object(review, "REVIEW_DIR", str(reviews)), \
+                    patch.object(review, "BASE", str(base)):
+                review.record_verdict(chunk, 0, "ACCEPT", "v1")
+                review.record_verdict(chunk, 0, "ACCEPT", "v2")
+                v1 = reviews / f"{chunk}_v1.txt"
+                v1.write_text(v1.read_text(encoding="utf-8") + "0:REJECT: bad\n",
+                              encoding="utf-8")
+                accepted, rejects = review.read_verdict(str(v1))
+                self.assertNotIn(0, accepted)
+                self.assertGreaterEqual(rejects, 1)
+                review.record_verdict(chunk, 0, "ACCEPT", "v1")
+                result = review.merge_expert("tree")
+                self.assertEqual(result["staged"], 1)
+                staged = (base / "tree" / "dirty-data.txt").read_text(encoding="utf-8")
+                self.assertIn("User: Q1\nJoe: A1\nUser: Q2\nJoe: A2", staged)
+                self.assertNotIn("Q3", staged)
+                chunk_file.write_text("User: INJECT\nJoe: BAD\n", encoding="utf-8")
+                stale = review.merge_expert("tree")
+                self.assertEqual(stale["staged"], 0)
+                self.assertIn(chunk, stale["stale_chunks"])
+                with self.assertRaises(ValueError):
+                    review.chunk_path("../escape")
+                self.assertIsNone(review.record_verdict("../escape", 0, "ACCEPT", "v1"))
+
+    def test_merge_gen_uses_block_indices_for_multiturn_blocks(self):
+        import merge_gen
+        with tempfile.TemporaryDirectory() as temp:
+            gen = Path(temp)
+            chunks = gen / "prompts_mt"
+            reviews = gen / "prompts_review_mt"
+            chunks.mkdir()
+            reviews.mkdir()
+            base = gen / "experts"
+            (base / "tree").mkdir(parents=True)
+            (base / "tree" / "tree_train.txt").write_text("", encoding="utf-8")
+            chunk = "tree_1"
+            (chunks / f"{chunk}.txt").write_text(
+                "User: Q1\nJoe: A1\nUser: Q2 followup\nJoe: A2\n\nUser: Q3\nJoe: A3\n",
+                encoding="utf-8",
+            )
+            (reviews / f"{chunk}_v1.txt").write_text("0:ACCEPT\n1:REJECT\n",
+                                                     encoding="utf-8")
+            (reviews / f"{chunk}_v2.txt").write_text("0:ACCEPT\n1:REJECT\n",
+                                                     encoding="utf-8")
+            with patch.object(merge_gen, "GEN", str(gen)), \
+                    patch.object(merge_gen, "BASE", str(base)):
+                merge_gen.merge_for("tree")
+            staged = (base / "tree" / "dirty-data.txt").read_text(encoding="utf-8")
+            self.assertIn("User: Q1\nJoe: A1\nUser: Q2 followup\nJoe: A2", staged)
+            self.assertNotIn("Q3", staged)
+
+    def test_fix_data_stages_candidates_without_touching_train(self):
+        import fix_data
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            train = base / "train.txt"
+            train.write_text("User: old\nJoe: oldans\n", encoding="utf-8")
+            convos = base / "conversations.txt"
+            target = fix_data.format_and_append(
+                [("User q?", "Joe a!")], str(train), str(convos)
+            )
+            self.assertEqual(train.read_text(encoding="utf-8"),
+                             "User: old\nJoe: oldans\n")
+            self.assertEqual(Path(target).parent, base)
+            self.assertIn("User: User q?", Path(target).read_text(encoding="utf-8"))
+            with self.assertRaises(ValueError):
+                fix_data.format_and_append(
+                    [("q", "a")], str(train), str(convos),
+                    candidate_path=str(train),
+                )
+
+
 class OpenCodeCliTests(unittest.TestCase):
     def test_request_streams_json_text_events_to_append_parser(self):
         class FakeProcess:

@@ -32,10 +32,12 @@ Usage:
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import sys
+import tempfile
 from difflib import SequenceMatcher
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -45,7 +47,8 @@ CHUNK_DIR = os.path.join(GEN, 'prompts_mt')
 REVIEW_DIR = os.path.join(GEN, 'prompts_review_mt')
 EXPERTS = ['tree', 'reptiles', 'fish', 'knowledge', 'greeting', 'emotion',
            'coding', 'python', 'cot', 'horse']
-VERDICT_LINE = re.compile(r'^(\d+):(ACCEPT|REJECT)(?::(.*))?$')
+NAME_RE = re.compile(r'^[a-z_][a-z0-9_]*$')
+VERDICT_LINE = re.compile(r'^(\d+):(ACCEPT|REJECT)(?::.*)?$')
 
 
 # --- ported from merge_mt.py (verbatim where behavior matters) ---------------
@@ -83,21 +86,66 @@ def first_q(block):
     return ''
 
 
-def read_verdict(path):
-    idx = set()
-    reject_count = 0
+def validate_name(value, kind='name'):
+    if not isinstance(value, str) or not NAME_RE.fullmatch(value):
+        raise ValueError(f'invalid {kind} name: {value!r}')
+    return value
+
+
+def _safe_path(base, *parts):
+    root = os.path.realpath(base)
+    full = os.path.realpath(os.path.join(root, *parts))
+    if full == root or not full.startswith(root + os.sep):
+        raise ValueError(f'path escapes {base}: {parts!r}')
+    return full
+
+
+def file_sha256(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(65536), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _parse_verdict_file(path):
+    """Return (chunk_sha256_or_None, {index: verdict}); REJECT overrides ACCEPT."""
+    digest = None
+    verdicts = {}
     if not os.path.exists(path):
-        return set(), reject_count
+        return digest, verdicts
     with open(path) as f:
         for line in f:
             line = line.strip()
-            if re.match(r'^\d+:(ACCEPT|REJECT)', line):
-                num, rest = line.split(':', 1)
-                if rest.startswith('ACCEPT'):
-                    idx.add(int(num))
-                elif rest.startswith('REJECT'):
-                    reject_count += 1
-    return idx, reject_count
+            if line.startswith('SHA256:'):
+                digest = line.partition(':')[2].strip().lower() or None
+                continue
+            m = VERDICT_LINE.match(line)
+            if not m:
+                continue
+            idx = int(m.group(1))
+            kind = m.group(2)
+            if kind == 'REJECT':
+                verdicts[idx] = 'REJECT'
+            elif verdicts.get(idx) != 'REJECT':
+                verdicts[idx] = 'ACCEPT'
+    return digest, verdicts
+
+
+def read_verdict(path, expected_digest=None):
+    """Return (accepted_indices, reject_count) using anchored latest/reject parsing.
+
+    When expected_digest is supplied, a missing or mismatched SHA256 binding
+    rejects the verdict file (returns no accepts).
+    """
+    if not os.path.exists(path):
+        return set(), 0
+    digest, verdicts = _parse_verdict_file(path)
+    if expected_digest is not None and digest != expected_digest:
+        return set(), 0
+    accepts = {idx for idx, verdict in verdicts.items() if verdict == 'ACCEPT'}
+    reject_count = sum(1 for verdict in verdicts.values() if verdict == 'REJECT')
+    return accepts, reject_count
 
 
 def sim(a, b):
@@ -106,25 +154,26 @@ def sim(a, b):
 
 # --- panel helpers ------------------------------------------------------------
 
-def index_verdicts(path):
-    """Return {index: 'ACCEPT'|'REJECT'} for a verdict file (latest line wins)."""
-    v = {}
+def index_verdicts(path, expected_digest=None):
+    """Return {index: 'ACCEPT'|'REJECT'} for a verdict file."""
     if not os.path.exists(path):
-        return v
-    with open(path) as f:
-        for line in f:
-            m = VERDICT_LINE.match(line.strip())
-            if m:
-                v[int(m.group(1))] = m.group(2)
-    return v
+        return {}
+    digest, verdicts = _parse_verdict_file(path)
+    if expected_digest is not None and digest != expected_digest:
+        return {}
+    return verdicts
 
 
 def chunk_path(chunk):
-    return os.path.join(CHUNK_DIR, f'{chunk}.txt')
+    validate_name(chunk, 'chunk')
+    return _safe_path(CHUNK_DIR, f'{chunk}.txt')
 
 
 def verdict_path(chunk, reviewer):
-    return os.path.join(REVIEW_DIR, f'{chunk}_{reviewer}.txt')
+    validate_name(chunk, 'chunk')
+    if reviewer not in ('v1', 'v2'):
+        raise ValueError(f'invalid reviewer: {reviewer!r}')
+    return _safe_path(REVIEW_DIR, f'{chunk}_{reviewer}.txt')
 
 
 def list_chunks():
@@ -136,12 +185,17 @@ def list_chunks():
         if not f.endswith('.txt'):
             continue
         chunk = f[:-len('.txt')]
+        if not NAME_RE.fullmatch(chunk):
+            continue
+        cp = chunk_path(chunk)
+        if not os.path.isfile(cp):
+            continue
         v1p, v2p = verdict_path(chunk, 'v1'), verdict_path(chunk, 'v2')
         a1, r1 = read_verdict(v1p)
         a2, r2 = read_verdict(v2p)
         out.append({
             'chunk': chunk,
-            'blocks': len(load_blocks(chunk_path(chunk))),
+            'blocks': len(load_blocks(cp)),
             'v1_exists': os.path.exists(v1p),
             'v2_exists': os.path.exists(v2p),
             'v1_accept': len(a1), 'v1_reject': r1,
@@ -152,7 +206,8 @@ def list_chunks():
 
 def show_chunk(chunk):
     """[{index, first_question, turns, lines, v1, v2}]"""
-    blocks = load_blocks(chunk_path(chunk))
+    cp = chunk_path(chunk)
+    blocks = load_blocks(cp)
     iv1 = index_verdicts(verdict_path(chunk, 'v1'))
     iv2 = index_verdicts(verdict_path(chunk, 'v2'))
     out = []
@@ -172,48 +227,83 @@ def record_verdict(chunk, index, verdict, reviewer):
     """Append (or overwrite) `index:VERDICT` in the chosen reviewer file."""
     if verdict not in ('ACCEPT', 'REJECT'):
         return None
-    blocks = load_blocks(chunk_path(chunk))
+    try:
+        cp = chunk_path(chunk)
+        vp = verdict_path(chunk, reviewer)
+    except ValueError:
+        return None
+    blocks = load_blocks(cp)
     if index < 0 or index >= len(blocks):
         return None
-    vp = verdict_path(chunk, reviewer)
-    os.makedirs(os.path.dirname(vp), exist_ok=True)
+    digest = file_sha256(cp)
     kept = []
     if os.path.exists(vp):
-        with open(vp) as f:
-            kept = [line for line in f if not line.strip().startswith(f'{index}:')]
+        old_digest, _old_verdicts = _parse_verdict_file(vp)
+        if old_digest == digest:
+            with open(vp) as f:
+                for line in f:
+                    m = VERDICT_LINE.match(line.strip())
+                    if m and int(m.group(1)) != index:
+                        kept.append(line if line.endswith('\n') else line + '\n')
     kept.append(f'{index}:{verdict}\n')
-    with open(vp, 'w') as f:
-        f.write(''.join(kept))
+    os.makedirs(os.path.dirname(vp), exist_ok=True)
+    content = f'SHA256: {digest}\n' + ''.join(kept)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(vp), prefix='.verdict-', suffix='.tmp')
+    try:
+        with os.fdopen(fd, 'w') as f:
+            f.write(content)
+        os.replace(tmp, vp)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
     return {'chunk': chunk, 'index': index, 'verdict': verdict,
             'reviewer': reviewer, 'file': vp}
 
 
 def merge_expert(name):
     """Port of merge_mt.py's merge loop for one expert."""
+    try:
+        validate_name(name, 'expert')
+    except ValueError:
+        return {'expert': name, 'error': f'invalid expert name: {name!r}'}
     if not os.path.isdir(CHUNK_DIR):
         return {'expert': name, 'error': f'no chunk dir {CHUNK_DIR}'}
-    train_path = os.path.join(BASE, name, f'{name}_train.txt')
+    train_path = _safe_path(BASE, name, f'{name}_train.txt')
     if not os.path.exists(train_path):
         return {'expert': name, 'error': f'no train file {train_path}'}
+    dirty_path = _safe_path(BASE, name, 'dirty-data.txt')
     with open(train_path) as _tf:
         train_qs = set(norm(q) for q in (l[6:] for l in _tf if l.startswith('User: ')))
 
     missing_chunks = []
+    stale_chunks = []
     accepted = []
     for f in sorted(os.listdir(CHUNK_DIR)):
-        if not (f.startswith(name) and f.endswith('.txt')):
+        if not f.endswith('.txt'):
             continue
         chunk = f[:-len('.txt')]
+        if not NAME_RE.fullmatch(chunk):
+            continue
+        if not (chunk == name or chunk.startswith(name + '_')):
+            continue
+        cp = chunk_path(chunk)
         v1p = verdict_path(chunk, 'v1')
         v2p = verdict_path(chunk, 'v2')
         if not os.path.exists(v1p) or not os.path.exists(v2p):
             missing_chunks.append(chunk)
             continue
-        v1, _r1 = read_verdict(v1p)
-        v2, _r2 = read_verdict(v2p)
-        ok = v1 & v2
-        for i, block in enumerate(load_blocks(chunk_path(chunk))):
-            if i in ok:
+        digest = file_sha256(cp)
+        v1_digest, v1_verdicts = _parse_verdict_file(v1p)
+        v2_digest, v2_verdicts = _parse_verdict_file(v2p)
+        if v1_digest != digest or v2_digest != digest:
+            stale_chunks.append(chunk)
+            continue
+        blocks = load_blocks(cp)
+        for i, block in enumerate(blocks):
+            if v1_verdicts.get(i) == 'ACCEPT' and v2_verdicts.get(i) == 'ACCEPT':
                 accepted.append((chunk, i, block))
 
     kept, removed_train, removed_self = [], 0, 0
@@ -230,11 +320,19 @@ def merge_expert(name):
         kept.append((chunk, i, block))
 
     added = 0
-    dirty_path = os.path.join(BASE, name, 'dirty-data.txt')
-    with open(dirty_path, 'a') as tf:
-        for chunk, i, block in kept:
-            tf.write('\n'.join(block) + '\n\n')
-            added += 1
+    if kept:
+        text = ''.join('\n'.join(block) + '\n\n' for _, _, block in kept)
+        os.makedirs(os.path.dirname(dirty_path), exist_ok=True)
+        needs_newline = False
+        if os.path.exists(dirty_path) and os.path.getsize(dirty_path) > 0:
+            with open(dirty_path, 'rb') as rf:
+                rf.seek(-1, os.SEEK_END)
+                needs_newline = rf.read(1) != b'\n'
+        with open(dirty_path, 'a') as tf:
+            if needs_newline:
+                tf.write('\n')
+            tf.write(text)
+        added = len(kept)
 
     return {
         'expert': name,
@@ -243,6 +341,7 @@ def merge_expert(name):
         'removed_train': removed_train,
         'removed_self': removed_self,
         'missing_chunks': missing_chunks,
+        'stale_chunks': stale_chunks,
     }
 
 
@@ -277,7 +376,15 @@ def main():
         return
 
     if args.show:
-        data = show_chunk(args.show)
+        try:
+            data = show_chunk(args.show)
+        except ValueError as exc:
+            if args.json:
+                json.dump({'error': str(exc)}, sys.stdout)
+                sys.stdout.write('\n')
+            else:
+                print(f"ERROR: {exc}")
+            sys.exit(1)
         if args.json:
             json.dump(data, sys.stdout)
             sys.stdout.write('\n')
@@ -322,6 +429,9 @@ def main():
                   f"{res['removed_self']} self)")
             if res['missing_chunks']:
                 print(f"missing reviews: {res['missing_chunks']}")
+            stale = res.get('stale_chunks') or []
+            if stale:
+                print(f"stale/mismatched reviews: {stale}")
         return
 
 

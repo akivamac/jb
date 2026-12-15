@@ -10,7 +10,7 @@ data/_gen/verdicts/{name}_{i}_v1.txt and _v2.txt (dual-review). Staging requires
 
 Also dedup against train: first question norm must not exist in train_qs; intra-dedup by sim>0.82.
 """
-import os, re, sys
+import hashlib, os, re, sys
 from difflib import SequenceMatcher
 
 REPO = os.path.dirname(os.path.abspath(__file__))
@@ -20,6 +20,7 @@ VER = os.path.join(GEN, 'verdicts')
 os.makedirs(VER, exist_ok=True)
 
 EXPERTS = ['tree','reptiles','fish','knowledge','greeting','emotion','coding','python','cot','horse']
+VERDICT_LINE = re.compile(r'^(\d+):(ACCEPT|REJECT)(?::.*)?$')
 
 def norm(s):
     s = s.lower()
@@ -43,17 +44,36 @@ def first_q(b):
         if x.startswith('User: '): return x[6:]
     return ''
 
-def read_verdict(p):
-    ok=set(); rej=0
-    if not os.path.exists(p): return ok,rej
+def file_sha256(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(65536), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+def _parse_verdict(p):
+    digest=None; verdicts={}
+    if not os.path.exists(p): return digest,verdicts
     with open(p) as f:
         for line in f:
             line=line.strip()
-            m=re.match(r'^(\d+):(ACCEPT|REJECT)', line)
-            if m:
-                i=int(m.group(1)); t=m.group(2)
-                if t=='ACCEPT': ok.add(i)
-                else: rej+=1
+            if line.startswith('SHA256:'):
+                digest=line.partition(':')[2].strip().lower() or None
+                continue
+            m=VERDICT_LINE.match(line)
+            if not m:
+                continue
+            i=int(m.group(1)); t=m.group(2)
+            if t=='REJECT':
+                verdicts[i]='REJECT'
+            elif verdicts.get(i)!='REJECT':
+                verdicts[i]='ACCEPT'
+    return digest, verdicts
+
+def read_verdict(p):
+    _digest, verdicts = _parse_verdict(p)
+    ok={i for i,t in verdicts.items() if t=='ACCEPT'}
+    rej=sum(1 for t in verdicts.values() if t=='REJECT')
     return ok,rej
 
 def sim(a,b): return SequenceMatcher(None,a,b).ratio()
@@ -67,9 +87,11 @@ def merge_for(name):
             for l in f:
                 if l.startswith('User: '): train_qs.add(norm(l[6:]))
     # collect candidate cleaned files for this expert? chunks named name_*.txt_clean.txt or name_*.txt
-    accepted=[]; missing=[]
+    accepted=[]; missing=[]; stale=[]
     # scan cleaned dir
     cdir = edir
+    if not os.path.isdir(cdir):
+        return 0, []
     for f in sorted(os.listdir(cdir)):
         if not f.startswith(name+'_') or not f.endswith('.txt'): continue
         # original chunk stem?
@@ -79,11 +101,16 @@ def merge_for(name):
         v2=os.path.join(VER,f'{chunk}_v2.txt')
         if not os.path.exists(v1) or not os.path.exists(v2):
             missing.append(chunk); continue
-        v1o,v1r=read_verdict(v1); v2o,v2r=read_verdict(v2)
-        ok=v1o&v2o
         path_block=os.path.join(cdir,f)
+        digest=file_sha256(path_block)
+        v1_digest,v1v=_parse_verdict(v1)
+        v2_digest,v2v=_parse_verdict(v2)
+        if ((v1_digest is not None and v1_digest != digest)
+                or (v2_digest is not None and v2_digest != digest)):
+            stale.append(chunk); continue
         for i,b in enumerate(load_blocks(path_block)):
-            if i in ok: accepted.append(b)
+            if v1v.get(i)=='ACCEPT' and v2v.get(i)=='ACCEPT':
+                accepted.append(b)
     # dedup
     kept=[]; seen=set(); dtrain=dself=0
     for b in accepted:
@@ -95,10 +122,19 @@ def merge_for(name):
         seen.add(nq); kept.append(b)
     # Stage reviewed candidates; only merge_dirty_data.py writes train files.
     dirty_path = os.path.join(BASE_EX, name, 'dirty-data.txt')
-    with open(dirty_path, 'a') as tf:
-        for b in kept:
-            tf.write('\n'.join(b)+'\n\n')
-    print(f"{name}: accepted_blocks={len(accepted)} staged={len(kept)} drop_train={dtrain} drop_self={dself} missing={len(missing)}")
+    if kept:
+        os.makedirs(os.path.dirname(dirty_path), exist_ok=True)
+        text=''.join('\n'.join(b)+'\n\n' for b in kept)
+        needs_newline=False
+        if os.path.exists(dirty_path) and os.path.getsize(dirty_path)>0:
+            with open(dirty_path,'rb') as rf:
+                rf.seek(-1, os.SEEK_END)
+                needs_newline = rf.read(1) != b'\n'
+        with open(dirty_path, 'a') as tf:
+            if needs_newline:
+                tf.write('\n')
+            tf.write(text)
+    print(f"{name}: accepted_blocks={len(accepted)} staged={len(kept)} drop_train={dtrain} drop_self={dself} missing={len(missing)} stale={len(stale)}")
     return len(kept), missing
 
 if __name__=='__main__':

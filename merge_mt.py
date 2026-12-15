@@ -4,13 +4,14 @@ Keeps whole conversation blocks ACCEPTED by BOTH reviewers, dedups against train
 Logs to data/_gen/merge_mt.log.
 Usage: python3 merge_mt.py [expert ...]  (default: all)
 """
-import os, re, sys
+import hashlib, os, re, sys
 from difflib import SequenceMatcher
 
 REPO = os.path.dirname(os.path.abspath(__file__))
 GEN = os.path.join(REPO, 'data', '_gen')
 BASE = os.path.join(REPO, 'data', 'experts')
 EXPERTS = ['tree','reptiles','fish','knowledge','greeting','emotion','coding','python','cot','horse']
+VERDICT_LINE = re.compile(r'^(\d+):(ACCEPT|REJECT)(?::.*)?$')
 
 def norm(s):
     s = s.lower()
@@ -42,21 +43,40 @@ def first_q(block):
             return line[6:]
     return ''
 
-def read_verdict(path):
-    idx = set()
-    reject_count = 0
+def file_sha256(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(65536), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+def _parse_verdict(path):
+    digest = None
+    verdicts = {}
     if not os.path.exists(path):
-        return set(), reject_count
+        return digest, verdicts
     with open(path) as f:
         for line in f:
             line = line.strip()
-            if re.match(r'^\d+:(ACCEPT|REJECT)', line):
-                num, rest = line.split(':', 1)
-                if rest.startswith('ACCEPT'):
-                    idx.add(int(num))
-                elif rest.startswith('REJECT'):
-                    reject_count += 1
-    return idx, reject_count
+            if line.startswith('SHA256:'):
+                digest = line.partition(':')[2].strip().lower() or None
+                continue
+            m = VERDICT_LINE.match(line)
+            if not m:
+                continue
+            idx = int(m.group(1))
+            kind = m.group(2)
+            if kind == 'REJECT':
+                verdicts[idx] = 'REJECT'
+            elif verdicts.get(idx) != 'REJECT':
+                verdicts[idx] = 'ACCEPT'
+    return digest, verdicts
+
+def read_verdict(path):
+    _digest, verdicts = _parse_verdict(path)
+    accepts = {idx for idx, verdict in verdicts.items() if verdict == 'ACCEPT'}
+    reject_count = sum(1 for verdict in verdicts.values() if verdict == 'REJECT')
+    return accepts, reject_count
 
 def sim(a, b):
     return SequenceMatcher(None, a, b).ratio()
@@ -110,25 +130,36 @@ for name in names:
     retry_reviews(edir, review_dir)
 
     missing_chunks = []
+    stale_chunks = []
     accepted = []
     for f in sorted(os.listdir(edir)):
-        if not (f.startswith(name) and f.endswith('.txt')):
+        if not f.endswith('.txt'):
             continue
         chunk = f[:-len('.txt')]
+        if not (chunk == name or chunk.startswith(name + '_')):
+            continue
+        cand_path = os.path.join(edir, f)
         v1_path = os.path.join(review_dir, f'{chunk}_v1.txt')
         v2_path = os.path.join(review_dir, f'{chunk}_v2.txt')
         if not os.path.exists(v1_path) or not os.path.exists(v2_path):
             missing_chunks.append(chunk)
             continue
-        v1, v1_rejects = read_verdict(v1_path)
-        v2, v2_rejects = read_verdict(v2_path)
-        ok = v1 & v2
-        for i, block in enumerate(load_blocks(os.path.join(edir, f))):
-            if i in ok:
+        digest = file_sha256(cand_path)
+        v1_digest, v1_verdicts = _parse_verdict(v1_path)
+        v2_digest, v2_verdicts = _parse_verdict(v2_path)
+        if ((v1_digest is not None and v1_digest != digest)
+                or (v2_digest is not None and v2_digest != digest)):
+            stale_chunks.append(chunk)
+            continue
+        for i, block in enumerate(load_blocks(cand_path)):
+            if (v1_verdicts.get(i) == 'ACCEPT'
+                    and v2_verdicts.get(i) == 'ACCEPT'):
                 accepted.append((chunk, i, block))
 
     if missing_chunks:
         print(f"{name}: missing reviews for chunks: {missing_chunks}")
+    if stale_chunks:
+        print(f"{name}: stale/mismatched reviews for chunks: {stale_chunks}")
 
     kept, removed_train, removed_self = [], 0, 0
     seen = set()
@@ -144,18 +175,29 @@ for name in names:
         kept.append((chunk, i, block))
 
     added = 0
-    with open(dirty_path, 'a') as tf:
-        for chunk, i, block in kept:
-            tf.write('\n'.join(block) + '\n\n')
-            added += 1
+    if kept:
+        os.makedirs(os.path.dirname(dirty_path), exist_ok=True)
+        text = ''.join('\n'.join(block) + '\n\n' for _, _, block in kept)
+        needs_newline = False
+        if os.path.exists(dirty_path) and os.path.getsize(dirty_path) > 0:
+            with open(dirty_path, 'rb') as rf:
+                rf.seek(-1, os.SEEK_END)
+                needs_newline = rf.read(1) != b'\n'
+        with open(dirty_path, 'a') as tf:
+            if needs_newline:
+                tf.write('\n')
+            tf.write(text)
+        added = len(kept)
 
     log_path = os.path.join(GEN, 'merge_mt.log')
     total_v1_rejects = 0
     total_v2_rejects = 0
     for f_name in sorted(os.listdir(edir)):
-        if not (f_name.startswith(name) and f_name.endswith('.txt')):
+        if not f_name.endswith('.txt'):
             continue
         chunk = f_name[:-len('.txt')]
+        if not (chunk == name or chunk.startswith(name + '_')):
+            continue
         v1_path = os.path.join(review_dir, f'{chunk}_v1.txt')
         v2_path = os.path.join(review_dir, f'{chunk}_v2.txt')
         if os.path.exists(v1_path):

@@ -11,6 +11,11 @@ import os
 import re
 from difflib import SequenceMatcher
 
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX platform
+    fcntl = None
+
 REPO = os.path.dirname(os.path.abspath(__file__))
 BASE = os.path.join(REPO, 'data', 'experts')
 EXPERTS = ['tree', 'reptiles', 'fish', 'knowledge', 'greeting', 'emotion',
@@ -26,38 +31,94 @@ def sim(left, right):
     return SequenceMatcher(None, left, right).ratio()
 
 
-def load_blocks(path):
+def parse_blocks(text):
+    """Split corpus text into blocks, ignoring leading comment lines only."""
     blocks, current = [], []
-    with open(path) as f:
-        for raw in f:
-            line = raw.strip()
-            if not line or line.startswith('#'):
-                if current:
-                    blocks.append(current)
-                    current = []
-            else:
-                current.append(line)
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            if current:
+                blocks.append(current)
+                current = []
+        elif line.startswith('#') and not current:
+            # Comment/header lines outside a block are ignored. A '#' line
+            # after a block has started is content (e.g. an answer continuation).
+            continue
+        else:
+            current.append(line)
     if current:
         blocks.append(current)
     return blocks
 
 
+def load_blocks(path):
+    with open(path, encoding='utf-8') as f:
+        return parse_blocks(f.read())
+
+
+def _context_markers(block):
+    return [
+        (index, line.lower())
+        for index, line in enumerate(block)
+        if line.lower().startswith(('prev:', 'train:'))
+    ]
+
+
+def _valid_dialogue(lines, allow_start_joe=False, require_complete=True):
+    if not lines:
+        return False
+    state = 'start'
+    turns = 0
+    for line in lines:
+        if line.lower().startswith(('prev:', 'train:')):
+            return False
+        if line.startswith('User:'):
+            if not line.startswith('User: ') or not line[6:].strip():
+                return False
+            if state not in ('start', 'continuation'):
+                return False
+            state = 'joe'
+            turns += 1
+        elif line.startswith('Joe:'):
+            if not line.startswith('Joe: ') or not line[5:].strip():
+                return False
+            if state == 'start' and allow_start_joe:
+                state = 'continuation'
+                turns += 1
+            elif state == 'joe':
+                state = 'continuation'
+                turns += 1
+            else:
+                return False
+        elif state == 'continuation':
+            continue
+        else:
+            return False
+    if require_complete:
+        return state == 'continuation' and turns >= 1
+    return state in ('joe', 'continuation') and turns >= 1
+
+
 def valid_block(block):
     if not block:
         return False
-    state = 'user'
-    for line in block:
-        if line.startswith('User: '):
-            if state not in ('user', 'continuation') or not line[6:].strip():
-                return False
-            state = 'joe'
-        elif line.startswith('Joe: '):
-            if state != 'joe' or not line[5:].strip():
-                return False
-            state = 'continuation'
-        elif state != 'continuation':
+    markers = _context_markers(block)
+    if markers:
+        if any(line not in ('prev:', 'train:') for _, line in markers):
             return False
-    return state == 'continuation'
+        if len(markers) != 2 or markers[0][1] != 'prev:' or markers[1][1] != 'train:':
+            return False
+        prev_index, train_index = markers[0][0], markers[1][0]
+        if prev_index != 0:
+            return False
+        prev_lines = block[prev_index + 1:train_index]
+        train_lines = block[train_index + 1:]
+        if not prev_lines or not train_lines:
+            return False
+        if not _valid_dialogue(prev_lines, allow_start_joe=True, require_complete=False):
+            return False
+        return _valid_dialogue(train_lines, allow_start_joe=False, require_complete=True)
+    return _valid_dialogue(block, allow_start_joe=False, require_complete=True)
 
 
 def read_review(path, digest, block_count):
@@ -87,6 +148,32 @@ def read_review(path, digest, block_count):
     return reviewer, verdicts
 
 
+def append_reviewed_blocks(train_path, blocks):
+    """Append reviewed blocks with a guaranteed separator newline and lock."""
+    text = ''.join('\n'.join(block) + '\n\n' for block in blocks)
+    with open(train_path, 'a+b') as f:
+        if fcntl is not None:
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+        try:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            prefix = b''
+            if size:
+                f.seek(size - 1)
+                if f.read(1) != b'\n':
+                    prefix = b'\n'
+            f.seek(0, os.SEEK_END)
+            f.write(prefix + text.encode('utf-8'))
+            f.flush()
+            os.fsync(f.fileno())
+        finally:
+            if fcntl is not None:
+                try:
+                    fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+                except OSError:
+                    pass
+
+
 def merge(name, require_v2=False):
     expert_dir = os.path.join(BASE, name)
     dirty_path = os.path.join(expert_dir, 'dirty-data.txt')
@@ -108,8 +195,13 @@ def merge(name, require_v2=False):
         return
 
     with open(dirty_path, 'rb') as f:
-        digest = hashlib.sha256(f.read()).hexdigest()
-    blocks = load_blocks(dirty_path)
+        raw = f.read()
+    digest = hashlib.sha256(raw).hexdigest()
+    try:
+        blocks = parse_blocks(raw.decode('utf-8'))
+    except UnicodeDecodeError as exc:
+        print(f'{name}: dirty-data.txt is not valid UTF-8 ({exc}); refusing to merge')
+        return
     invalid = [i for i, block in enumerate(blocks) if not valid_block(block)]
     if invalid:
         print(f'{name}: invalid formatting at block indices {invalid[:10]}; refusing to merge')
@@ -148,16 +240,7 @@ def merge(name, require_v2=False):
             accepted.append(block)
 
     if accepted:
-        needs_newline = False
-        if os.path.exists(train_path) and os.path.getsize(train_path) > 0:
-            with open(train_path, 'rb') as rf:
-                rf.seek(-1, os.SEEK_END)
-                needs_newline = rf.read(1) != b'\n'
-        with open(train_path, 'a') as f:
-            if needs_newline:
-                f.write('\n')
-            for block in accepted:
-                f.write('\n'.join(block) + '\n\n')
+        append_reviewed_blocks(train_path, accepted)
 
     log_path = os.path.join(expert_dir, 'merge_dirty_data.log')
     with open(log_path, 'a') as f:

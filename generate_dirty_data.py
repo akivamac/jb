@@ -12,6 +12,11 @@ import sys
 import textwrap
 import threading
 import time
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX platform
+    fcntl = None
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from datetime import datetime, timezone
 from pathlib import Path
@@ -26,6 +31,38 @@ DEFAULT_MODEL = "opencode/big-pickle"
 DEFAULT_FALLBACK_MODEL = "opencode/deepseek-v4.1-flash-free"
 DEFAULT_TARGET_APPEND_LINES = 200
 DEFAULT_HARD_APPEND_LINES = 260
+MAX_INVALID_OUTPUT_ATTEMPTS = 3
+MAX_API_ERROR_RETRIES = 5
+NAME_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
+
+_DIRTY_LOCKS = {}
+_DIRTY_LOCKS_GUARD = threading.Lock()
+
+
+def dirty_lock_for(path):
+    """Return the shared lock for a resolved dirty-data output path."""
+    key = Path(path).resolve()
+    with _DIRTY_LOCKS_GUARD:
+        lock = _DIRTY_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _DIRTY_LOCKS[key] = lock
+        return lock
+
+
+def validate_expert_name(name, kind="expert"):
+    if not isinstance(name, str) or not NAME_RE.fullmatch(name):
+        raise ValueError(f"invalid {kind} name: {name!r}")
+    return name
+
+
+def path_is_within(path, base):
+    try:
+        path = Path(path).resolve()
+        base = Path(base).resolve()
+        return path == base or base in path.parents
+    except (OSError, ValueError):
+        return False
 
 USAGE_WAIT_SCHEDULE = [
     60,
@@ -342,11 +379,19 @@ class AppendParser:
         self.saved_lines = 0
         self.saved_blocks = 0
         self.discarded_blocks = 0
-        self.dirty_lock = threading.Lock()
+        self.dirty_lock = dirty_lock_for(dirty_path)
         self.outside_line_start = True
 
+    def reset(self):
+        """Clear in-progress append state (keeping cumulative saved stats)."""
+        self.inside = False
+        self.buffer = []
+        self.pending_line = ""
+        self.pending_tag = ""
+        self.line_count = 0
+
     @staticmethod
-    def complete_blocks(lines):
+    def complete_blocks(lines, final=True):
         blocks = []
         current = []
         state = "start"
@@ -370,7 +415,7 @@ class AppendParser:
                     current.append(stripped)
             elif stripped:
                 return blocks
-        if state == "continuation" and current:
+        if final and state == "continuation" and current:
             blocks.append(current)
         return blocks
 
@@ -389,14 +434,15 @@ class AppendParser:
                 if before:
                     self._feed_content(before)
                 if tag == "<append>":
-                    if not self.inside:
-                        self.inside = True
-                        self.buffer = []
-                        self.pending_line = ""
-                        self.line_count = 0
+                    # A new opening tag always starts a fresh append; discard
+                    # any unclosed previous buffer instead of concatenating it.
+                    self.inside = True
+                    self.buffer = []
+                    self.pending_line = ""
+                    self.line_count = 0
                 else:
                     if self.inside:
-                        self._close_append()
+                        self._close_append(final=True)
                 combined = combined[pos + len(tag):]
                 continue
 
@@ -454,22 +500,47 @@ class AppendParser:
         if parts and len(parts) == 1:
             self.pending_line += parts[0]
 
-    def _close_append(self):
-        if self.pending_line:
+    def _append_blocks_atomic(self, blocks):
+        text = "\n\n".join("\n".join(block) for block in blocks) + "\n\n"
+        data = text.encode("utf-8")
+        self.dirty_path.parent.mkdir(parents=True, exist_ok=True)
+        with self.dirty_lock:
+            fd = os.open(
+                self.dirty_path,
+                os.O_RDWR | os.O_CREAT | os.O_APPEND,
+                0o644,
+            )
+            try:
+                if fcntl is not None:
+                    fcntl.flock(fd, fcntl.LOCK_EX)
+                size = os.fstat(fd).st_size
+                if size and os.pread(fd, 1, size - 1) != b"\n":
+                    data = b"\n" + data
+                view = memoryview(data)
+                while view:
+                    written = os.write(fd, view)
+                    if written <= 0:
+                        raise OSError("short write appending dirty-data.txt")
+                    view = view[written:]
+                os.fsync(fd)
+            finally:
+                if fcntl is not None:
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+                os.close(fd)
+
+    def _close_append(self, final=False):
+        if final and self.pending_line:
             self.line_count += 1
             self.buffer.append(self.pending_line.rstrip("\r\n"))
-            self.pending_line = ""
+        self.pending_line = ""
         lines = self.buffer
-        blocks = self.complete_blocks(lines)
+        blocks = self.complete_blocks(lines, final=final)
         discarded = len(lines) - sum(len(block) for block in blocks)
         if blocks:
-            text = "\n\n".join("\n".join(block) for block in blocks) + "\n\n"
-            with self.dirty_lock:
-                self.dirty_path.parent.mkdir(parents=True, exist_ok=True)
-                with self.dirty_path.open("a", encoding="utf-8") as handle:
-                    handle.write(text)
-                    handle.flush()
-                    os.fsync(handle.fileno())
+            self._append_blocks_atomic(blocks)
             self.saved_blocks += len(blocks)
             self.saved_lines += sum(len(block) for block in blocks)
         if discarded:
@@ -480,12 +551,11 @@ class AppendParser:
             f"{discarded} incomplete lines skipped",
             3,
         )
-        self.inside = False
-        self.buffer = []
+        self.reset()
 
     def close_cutoff(self):
         if self.inside:
-            self._close_append()
+            self._close_append(final=False)
 
 
 class AppendCutoff(Exception):
@@ -781,7 +851,11 @@ class DirtyDataRunner:
         return "stop", 0
 
     def generate_worker(self, brief_path, expert, cli_path):
-        dirty_path = EXPERTS_DIR / expert / "dirty-data.txt"
+        validate_expert_name(expert)
+        expert_dir = (EXPERTS_DIR / expert).resolve()
+        if not path_is_within(expert_dir, EXPERTS_DIR):
+            raise ValueError(f"expert path escapes experts directory: {expert!r}")
+        dirty_path = expert_dir / "dirty-data.txt"
         brief_text = brief_path.read_text(encoding="utf-8")
         parser = AppendParser(
             dirty_path,
@@ -790,9 +864,12 @@ class DirtyDataRunner:
             hard_lines=self.hard_append_lines,
         )
         attempts = 0
+        invalid_attempts = 0
+        api_retries = 0
         needs_retry = False
         while True:
             attempts += 1
+            parser.reset()
             system_prompt = (
                 f"You are creating candidates for the {expert} expert.\n\n"
                 "Follow this training brief exactly:\n\n"
@@ -828,8 +905,19 @@ class DirtyDataRunner:
                 print_status("streaming", f"{expert} / {brief_path.name}", 2)
                 self.request(prompt, parser.feed)
                 if parser.inside:
-                    parser._close_append()
+                    # An unclosed append is a truncated response; discard its
+                    # buffered partial content instead of finalizing it.
+                    parser.reset()
                 if parser.saved_blocks == 0:
+                    invalid_attempts += 1
+                    if invalid_attempts >= MAX_INVALID_OUTPUT_ATTEMPTS:
+                        print_status(
+                            "worker_stopped",
+                            f"{expert} / {brief_path.name} - no valid pair saved "
+                            f"after {invalid_attempts} attempts; giving up",
+                            3,
+                        )
+                        return False
                     needs_retry = True
                     print_status(
                         "invalid_output_retry",
@@ -847,9 +935,39 @@ class DirtyDataRunner:
                 return True
             except AppendCutoff:
                 parser.close_cutoff()
-                print_status("streaming", f"{expert} / {brief_path.name} - continuing", 2)
-                continue
+                if parser.saved_blocks > 0:
+                    print_status(
+                        "worker_complete",
+                        f"{expert} / {brief_path.name} - "
+                        f"{parser.saved_blocks} blocks saved after append cutoff",
+                        2,
+                    )
+                    return True
+                print_status(
+                    "worker_stopped",
+                    f"{expert} / {brief_path.name} - append cutoff with no complete block",
+                    3,
+                )
+                return False
             except ApiError as exc:
+                parser.reset()
+                if parser.saved_blocks > 0:
+                    print_status(
+                        "worker_complete",
+                        f"{expert} / {brief_path.name} - "
+                        f"{parser.saved_blocks} blocks saved before API error",
+                        2,
+                    )
+                    return True
+                api_retries += 1
+                if api_retries > MAX_API_ERROR_RETRIES:
+                    print_status(
+                        "worker_stopped",
+                        f"{expert} / {brief_path.name} - giving up after "
+                        f"{MAX_API_ERROR_RETRIES} API error retries: {exc.detail}",
+                        3,
+                    )
+                    return False
                 detail = self.redact(exc.detail)
                 if self.switch_to_fallback_model(exc):
                     print_status(
@@ -894,35 +1012,78 @@ def discover_targets(args):
     with (REPO / "data" / "experts.json").open("r", encoding="utf-8") as handle:
         registry = json.load(handle)
 
+    known_experts = {item["name"] for item in registry["experts"]}
     enabled = {item["name"] for item in registry["experts"] if item.get("enabled")}
-    selected_experts = set(args.expert)
+    selected_list = []
+    for raw_name in args.expert:
+        validate_expert_name(raw_name)
+        if raw_name not in known_experts:
+            raise ValueError(f"unknown expert: {raw_name}")
+        if raw_name not in selected_list:
+            selected_list.append(raw_name)
+    selected_experts = set(selected_list)
     all_briefs = args.all_briefs
     targets = []
+
+    def owner_experts(path):
+        resolved = path.resolve()
+        owners = []
+        for name in sorted(known_experts):
+            if not NAME_RE.fullmatch(name):
+                continue
+            base = (EXPERTS_DIR / name).resolve()
+            if resolved == base or base in resolved.parents:
+                owners.append(name)
+        return owners
 
     if all_briefs:
         expert_names = sorted(selected_experts or enabled)
         for expert in expert_names:
-            directory = EXPERTS_DIR / expert / "training_briefs"
+            validate_expert_name(expert)
+            expert_dir = (EXPERTS_DIR / expert).resolve()
+            if not path_is_within(expert_dir, EXPERTS_DIR):
+                raise ValueError(f"expert path escapes experts directory: {expert!r}")
+            directory = expert_dir / "training_briefs"
             if not directory.is_dir():
-                raise ValueError(f"missing brief directory: {directory}")
+                raise ValueError(f"missing brief directory: {EXPERTS_DIR / expert / 'training_briefs'}")
             for path in sorted(directory.iterdir()):
-                if path.is_file() and path.suffix.lower() in (".txt", ".md"):
-                    targets.append((expert, path))
+                if not path.is_file() or path.suffix.lower() not in (".txt", ".md"):
+                    continue
+                if not path_is_within(path, directory):
+                    raise ValueError(f"brief path escapes brief directory: {path}")
+                targets.append((expert, path.resolve()))
     for raw in args.brief:
         path = Path(raw)
         if not path.is_absolute():
             path = (REPO / path).resolve()
+        else:
+            path = path.resolve()
         if not path.is_file():
             raise ValueError(f"brief not found: {path}")
-        parts = path.parts
-        expert = selected_experts.pop() if len(selected_experts) == 1 else None
-        if expert is None:
-            for name in enabled:
-                if str(EXPERTS_DIR / name) in str(path):
-                    expert = name
-                    break
-        if not expert:
+        owners = owner_experts(path)
+        if len(selected_list) == 1:
+            expert = selected_list[0]
+            if owners and expert not in owners:
+                raise ValueError(
+                    f"brief path belongs to {owners[0]}, not {expert}: {path}"
+                )
+            if not owners:
+                raise ValueError(
+                    f"brief path must be inside data/experts/{expert}/: {path}"
+                )
+        elif len(owners) == 1:
+            expert = owners[0]
+            if selected_experts and expert not in selected_experts:
+                raise ValueError(
+                    f"brief path belongs to {expert}, not selected experts: {path}"
+                )
+        elif len(owners) > 1:
+            raise ValueError(f"brief path matches multiple experts: {path}")
+        else:
             raise ValueError(f"cannot determine expert from brief path: {path}")
+        validate_expert_name(expert)
+        if not path_is_within(path, EXPERTS_DIR / expert):
+            raise ValueError(f"brief path escapes expert directory: {path}")
         targets.append((expert, path))
 
     unique = []
