@@ -86,6 +86,17 @@ pipeline.
 - Do not recreate the deleted overnight/master/chain watcher scripts; the
   dashboard is the supported training interface.
 
+## Skills
+
+- `skills/` holds reusable workflow notes for tasks that may need to be repeated.
+- Before turning a completed task into a skill, ask the user whether it was done
+  right. Do not codify a wrong workflow.
+- When the user confirms it was done well, record the working steps and any
+  user-noted good points in the relevant skill.
+- When the user says something was wrong, record it in the relevant skill as
+  "Do not do this" / not wanted.
+- Keep skills and this file small, factual, and easy for new agents to follow.
+
 ## Git and data safety
 
 - Check `git status --short` and inspect diffs; do not revert unrelated changes
