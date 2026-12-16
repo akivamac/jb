@@ -121,31 +121,89 @@ def valid_block(block):
     return _valid_dialogue(block, allow_start_joe=False, require_complete=True)
 
 
+HEX64_RE = re.compile(r'^[0-9a-f]{64}$')
+VERDICT_LINE_RE = re.compile(r'^(\d+):(ACCEPT|REJECT)(?::.*)?$')
+
+
 def read_review(path, digest, block_count):
+    try:
+        with open(path, encoding='utf-8') as f:
+            raw = f.read()
+    except OSError as exc:
+        raise ValueError(f'{path}: cannot read review file ({exc})') from exc
+    lines = [line.strip() for line in raw.replace('\r\n', '\n').replace('\r', '\n').split('\n')]
+    while lines and not lines[0]:
+        lines.pop(0)
+    while lines and not lines[-1]:
+        lines.pop()
+    if not lines:
+        raise ValueError(f'{path}: review file is empty')
+
     reviewer = None
     source_digest = None
     verdicts = {}
-    with open(path) as f:
-        for raw in f:
-            line = raw.strip()
-            if line.startswith('Reviewer:'):
-                reviewer = line.partition(':')[2].strip()
-            elif line.startswith('SHA256:'):
-                source_digest = line.partition(':')[2].strip().lower()
-            else:
-                match = re.fullmatch(r'(\d+):(ACCEPT|REJECT)(?::.*)?', line)
-                if match:
-                    index = int(match.group(1))
-                    if index in verdicts:
-                        raise ValueError(f'{path}: duplicate verdict for block {index}')
-                    verdicts[index] = match.group(2)
-    if not reviewer:
+    seen_verdict = False
+    for line in lines:
+        if not line:
+            raise ValueError(f'{path}: blank lines are not allowed inside review contents')
+        if line.startswith('Reviewer:'):
+            if seen_verdict:
+                raise ValueError(f'{path}: Reviewer: must precede verdict lines')
+            if reviewer is not None:
+                raise ValueError(f'{path}: duplicate Reviewer: line')
+            reviewer = line.partition(':')[2].strip()
+            if not reviewer:
+                raise ValueError(f'{path}: missing Reviewer: <name>')
+            continue
+        if line.startswith('SHA256:'):
+            if seen_verdict:
+                raise ValueError(f'{path}: SHA256: must precede verdict lines')
+            if reviewer is None:
+                raise ValueError(f'{path}: SHA256: must follow Reviewer:')
+            if source_digest is not None:
+                raise ValueError(f'{path}: duplicate SHA256: line')
+            source_digest = line.partition(':')[2].strip()
+            if not HEX64_RE.fullmatch(source_digest):
+                raise ValueError(f'{path}: SHA256 must be 64 lowercase hex characters')
+            continue
+        match = VERDICT_LINE_RE.fullmatch(line)
+        if not match:
+            raise ValueError(f'{path}: unexpected line in review contents: {line!r}')
+        seen_verdict = True
+        index = int(match.group(1))
+        if index in verdicts:
+            raise ValueError(f'{path}: duplicate verdict for block {index}')
+        if index < 0 or index >= block_count:
+            raise ValueError(f'{path}: verdict index {index} is outside 0-{block_count - 1}')
+        if index != len(verdicts):
+            raise ValueError(f'{path}: verdict lines must be in index order starting at 0')
+        verdicts[index] = match.group(2)
+
+    if reviewer is None:
         raise ValueError(f'{path}: missing Reviewer: <name>')
+    if source_digest is None:
+        raise ValueError(f'{path}: missing SHA256: <digest>')
     if source_digest != digest:
         raise ValueError(f'{path}: SHA256 does not match dirty-data.txt; review is stale')
     if set(verdicts) != set(range(block_count)):
         raise ValueError(f'{path}: need exactly one verdict per block (0-{block_count - 1})')
     return reviewer, verdicts
+
+
+def primary_question(block):
+    """Return the first training question line, skipping any prev: context."""
+    train_start = 0
+    for index, line in enumerate(block):
+        if line.lower() == 'train:':
+            train_start = index + 1
+            break
+    for line in block[train_start:]:
+        if line.startswith('User: '):
+            return line[6:]
+    for line in block:
+        if line.startswith('User: '):
+            return line[6:]
+    return None
 
 
 def append_reviewed_blocks(train_path, blocks):
@@ -211,7 +269,7 @@ def merge(name, require_v2=False):
         reviewer, verdicts = read_review(review_path, digest, len(blocks))
         if os.path.isfile(review_v2_path):
             second_reviewer, second = read_review(review_v2_path, digest, len(blocks))
-            if second_reviewer == reviewer:
+            if second_reviewer.strip().lower() == reviewer.strip().lower():
                 raise ValueError(f'{review_v2_path}: second review must be independent')
             verdicts = {
                 index: 'ACCEPT' if verdicts[index] == second[index] == 'ACCEPT' else 'REJECT'
@@ -221,7 +279,7 @@ def merge(name, require_v2=False):
         print(f'{name}: {exc}; refusing to merge')
         return
 
-    with open(train_path) as f:
+    with open(train_path, encoding='utf-8') as f:
         train_qs = {norm(line[6:]) for line in f if line.startswith('User: ')}
     accepted = []
     seen = []
@@ -229,7 +287,10 @@ def merge(name, require_v2=False):
     for index, block in enumerate(blocks):
         if verdicts[index] != 'ACCEPT':
             continue
-        question = next(line[6:] for line in block if line.startswith('User: '))
+        question = primary_question(block)
+        if question is None:
+            print(f'{name}: block {index} has no User: line; refusing to merge')
+            return
         normalized = norm(question)
         if normalized in train_qs:
             skipped_train += 1

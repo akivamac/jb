@@ -1,7 +1,14 @@
 """
 Train the RouterNet classifier — v4.
 Uses actual expert training data + balanced augmentation.
+
+By default, augmented examples from the last --recent-blocks raw User: messages
+at the end of each expert's training file (default 50) are selected first, up to
+RECENT_TARGET_SHARE of the class target and with a per-message cap of
+MAX_RECENT_SOURCE_SHARE of the target. Older examples fill the remainder to
+TARGET_PER_CLASS. Pass --recent-blocks 0 to disable recency priority.
 """
+import argparse
 import sys
 import os
 import numpy as np
@@ -16,6 +23,10 @@ ROUTER_PATH = os.path.join(os.path.dirname(__file__), '..', 'data', 'router', 'r
 SEQ_LEN = 64
 PAD_ID = -1  # explicit sentinel; token ID 0 is the real newline token
 TARGET_PER_CLASS = 300
+DEFAULT_RECENT_BLOCKS = 50
+RECENT_TARGET_SHARE = 0.5
+MAX_RECENT_SOURCE_SHARE = 0.25
+MAX_EXAMPLE_LEN = 80
 
 
 def load_expert_messages(expert):
@@ -25,6 +36,150 @@ def load_expert_messages(expert):
     with open(path) as f:
         return [l.strip()[6:].strip().lower() for l in f
                 if l.strip().startswith('User: ') and l.strip()[6:].strip()]
+
+
+def _dedupe_preserve_latest(messages):
+    seen = set()
+    kept = []
+    for msg in reversed(messages):
+        if msg in seen:
+            continue
+        seen.add(msg)
+        kept.append(msg)
+    kept.reverse()
+    return kept
+
+
+def _valid_augmentations(msg, expert, augment_fn):
+    out = set()
+    for a in augment_fn(msg, expert):
+        a = a.strip().lower()
+        if a and len(a) < MAX_EXAMPLE_LEN:
+            out.add(a)
+    return out
+
+
+def select_examples_for_class(raw_messages, expert, recent_blocks, rng,
+                              target_per_class=TARGET_PER_CLASS,
+                              augment_fn=None,
+                              recent_share=RECENT_TARGET_SHARE,
+                              max_recent_source_share=MAX_RECENT_SOURCE_SHARE):
+    """Select up to target_per_class unique examples for one router class.
+
+    The last ``recent_blocks`` raw messages are the "recent tail": augmented
+    examples derived from them are chosen first (up to a share of the class
+    quota and a per-source cap), then older examples fill the rest. With
+    ``recent_blocks <= 0`` all messages are treated identically.
+    """
+    if augment_fn is None:
+        augment_fn = augment
+    target = int(target_per_class)
+    if target <= 0:
+        return []
+
+    raw = []
+    for msg in raw_messages:
+        msg = (msg or '').strip().lower()
+        if msg:
+            raw.append(msg)
+    if not raw:
+        return []
+
+    if recent_blocks is None or int(recent_blocks) <= 0:
+        recent_raw, older_raw = [], raw
+    else:
+        split = max(0, len(raw) - int(recent_blocks))
+        older_raw, recent_raw = raw[:split], raw[split:]
+
+    recent_raw = _dedupe_preserve_latest(recent_raw)
+    older_raw = _dedupe_preserve_latest(older_raw)
+
+    recent_sources = []
+    recent_union = set()
+    for msg in recent_raw:
+        augs = _valid_augmentations(msg, expert, augment_fn)
+        if augs:
+            recent_sources.append(augs)
+            recent_union.update(augs)
+
+    old_pool = set()
+    for msg in older_raw:
+        old_pool.update(_valid_augmentations(msg, expert, augment_fn))
+    old_pool -= recent_union
+
+    max_per_source = max(1, int(target * max_recent_source_share))
+    recent_quota = max(1, int(round(target * recent_share))) if recent_sources else 0
+
+    # Round-robin across the tail's source messages so one message's
+    # augmentations cannot crowd out the rest of the recent tail.
+    source_order = [int(i) for i in rng.permutation(len(recent_sources))]
+    candidates = []
+    for augs in recent_sources:
+        items = sorted(augs)
+        rng.shuffle(items)
+        candidates.append(items)
+    positions = [0] * len(recent_sources)
+    counts = [0] * len(recent_sources)
+    selected = []
+    selected_set = set()
+
+    def fill_recent(limit):
+        progress = True
+        while len(selected) < limit and progress:
+            progress = False
+            for idx in source_order:
+                if counts[idx] >= max_per_source:
+                    continue
+                items = candidates[idx]
+                while positions[idx] < len(items) and items[positions[idx]] in selected_set:
+                    positions[idx] += 1
+                if positions[idx] < len(items):
+                    example = items[positions[idx]]
+                    positions[idx] += 1
+                    selected.append(example)
+                    selected_set.add(example)
+                    counts[idx] += 1
+                    progress = True
+                    if len(selected) >= limit:
+                        break
+
+    fill_recent(recent_quota)
+
+    remaining = target - len(selected)
+    old_candidates = sorted(old_pool - selected_set)
+    if remaining > 0 and old_candidates:
+        n_old = min(remaining, len(old_candidates))
+        if n_old == len(old_candidates):
+            picks = old_candidates
+        else:
+            picks = [str(x) for x in rng.choice(old_candidates, n_old, replace=False)]
+        selected.extend(picks)
+        selected_set.update(picks)
+
+    # If older data was too small (e.g. a new-only corpus), spend leftover
+    # slots on the tail while still respecting the per-source cap.
+    if len(selected) < target and recent_sources:
+        fill_recent(target)
+
+    return selected
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description='Train the RouterNet classifier')
+    parser.add_argument(
+        '--recent-blocks',
+        type=int,
+        default=DEFAULT_RECENT_BLOCKS,
+        help=(
+            'Prioritize augmented examples from the last N raw User: messages '
+            'of each expert train file, capped per class and per source message '
+            f'(default: {DEFAULT_RECENT_BLOCKS}; 0 disables recency priority).'
+        ),
+    )
+    args = parser.parse_args(argv)
+    if args.recent_blocks < 0:
+        parser.error('--recent-blocks must be >= 0')
+    return args
 
 
 def augment(msg, expert):
@@ -176,28 +331,21 @@ def augment(msg, expert):
     return list(msgs)
 
 
-def build_dataset(tokenizer):
-    np.random.seed(42)
-    by_class = {i: set() for i in range(len(EXPERTS))}
+def build_dataset(tokenizer, recent_blocks=DEFAULT_RECENT_BLOCKS, seed=42):
+    np.random.seed(seed)
+    rng = np.random
+    by_class = {i: [] for i in range(len(EXPERTS))}
 
     for i, expert in enumerate(EXPERTS):
         raw = load_expert_messages(expert)
-        print(f"  {expert}: {len(raw)} raw messages")
-        for msg in raw:
-            for a in augment(msg, expert):
-                a = a.strip().lower()
-                if a and len(a) < 80:
-                    by_class[i].add(a)
-
-    # Balance: cap each class at TARGET_PER_CLASS
-    for i in range(len(EXPERTS)):
-        items = list(by_class[i])
-        if len(items) > TARGET_PER_CLASS:
-            by_class[i] = set(np.random.choice(items, TARGET_PER_CLASS, replace=True))
+        recent_count = min(len(raw), max(0, int(recent_blocks))) if recent_blocks else 0
+        print(f"  {expert}: {len(raw)} raw messages (recent tail: {recent_count})")
+        by_class[i] = select_examples_for_class(
+            raw, expert, recent_blocks, rng, augment_fn=augment)
 
     all_examples = []
-    for i, msgs in by_class.items():
-        for m in msgs:
+    for i in range(len(EXPERTS)):
+        for m in sorted(by_class[i]):
             all_examples.append((m, i))
 
     np.random.shuffle(all_examples)
@@ -232,11 +380,11 @@ def softmax(x):
     return e / e.sum()
 
 
-def train():
+def train(recent_blocks=DEFAULT_RECENT_BLOCKS):
     tokenizer = Tokenizer()
     tokenizer.load(os.path.join(os.path.dirname(__file__), '..', 'data', 'tokenizer.json'))
 
-    X, Y = build_dataset(tokenizer)
+    X, Y = build_dataset(tokenizer, recent_blocks=recent_blocks)
     n = X.shape[0]
 
     split = int(n * 0.85)
@@ -405,4 +553,5 @@ def train():
 
 
 if __name__ == '__main__':
-    train()
+    args = parse_args()
+    train(recent_blocks=args.recent_blocks)

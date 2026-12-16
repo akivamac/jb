@@ -30,14 +30,17 @@ Scripts may deduplicate, validate formatting, audit, and stage existing
 candidates. They must never generate content or bypass the review gate.
 To clean already-staged candidates in place, run
 `python3 prep_data.py --name <expert> --input data/experts/<expert>/dirty-data.txt`.
-Review indices are zero-based, counting blank-line-separated blocks after
-comment lines are ignored. The final merge requires `dirty-data.review.txt` with a reviewer name, the
+Review indices are zero-based, counting blank-line-separated blocks; leading
+comment lines outside a block are ignored and a `#` line after a block starts
+is block content. The final merge requires `dirty-data.review.txt` with a reviewer name, the
 current SHA-256 of `dirty-data.txt`, and one explicit `index:ACCEPT` or
 `index:REJECT` verdict per block (indices start at 0). If a second review is
 requested, provide a matching, independently authored
 `dirty-data.review_v2.txt` and run `python3 merge_dirty_data.py --require-v2
 <expert>`; only blocks accepted by both reviewers are merged. `prep_data.py`
-prints the SHA-256 and the command to run after review.
+prints the SHA-256 and the command to run after review. Generator quotas,
+progress resume, review chunking/checkpoints, and merge behavior are detailed
+in [`docs/data-pipeline.md`](docs/data-pipeline.md).
 
 ## Context-only training examples
 
@@ -88,6 +91,8 @@ SHA256: <hash printed by prep_data.py>
 - `python3 server.py` serves the chat server and web UI on port 9090.
 - `python3 training_server.py` serves the training dashboard on port 9091.
 - `python3 training_cli.py` provides the terminal training dashboard.
+- `python3 battery_watch.py` logs Termux battery level changes and drain rates;
+  see [`docs/battery-watch.md`](docs/battery-watch.md).
 
 Training experts normally runs through `python3 training_server.py` or
 `python3 training/train_expert.py`. Do not launch training work directly or
@@ -106,6 +111,20 @@ stop a running job until the dashboard and the expert lock/log state agree.
   mandatory pipeline.
 - `training/panel_*.py` contains supported dashboard tools. Candidate review
   and merge scripts are intended for staged existing content, not generation.
+
+## New-data priority
+
+Both trainers prioritize recently appended data by default; full behavior,
+logging, and tests are in [`docs/new-data-priority.md`](docs/new-data-priority.md).
+
+- Experts (`training/train_expert.py`): `--recent-blocks 100`,
+  `--recent-prob 0.5`, `--recent-steps 0` (all steps). Pass `--recent-prob 0`
+  to restore uniform sampling.
+- Router (`training/train_router.py`): `--recent-blocks 50`; recent augmented
+  examples fill up to 50% of each class target with a 25% per-source cap;
+  older examples fill the rest. Pass `--recent-blocks 0` to disable.
+- The dashboard launches both trainers without overriding these flags, so the
+  defaults apply.
 
 ## Validation
 

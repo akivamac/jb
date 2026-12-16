@@ -17,6 +17,8 @@ training.lock
 
 # Generated data
 data/_gen/
+data/experts/*/dirty-data.progress.json
+data/experts/*/.dirty-data.progress.json.tmp.*
 
 # macOS
 *.DS_Store

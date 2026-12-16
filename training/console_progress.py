@@ -4,7 +4,13 @@ import sys
 
 
 class TrainingConsole:
-    """A responsive, pinned two-line training status display."""
+    """A responsive single-line training status display.
+
+    The status line is redrawn in place with carriage return/erase-line, and
+    all log/sample lines are emitted through this console so the status is
+    cleared before writing. This avoids scroll-region/cursor-save quirks that
+    duplicate or interleave text in some terminals (notably Termux).
+    """
 
     def __init__(self, stream=None):
         self.stream = stream or sys.stdout
@@ -12,7 +18,8 @@ class TrainingConsole:
             os.environ.get("TERM") != "dumb"
         )
         self.last_detail = ""
-        self._rows = None
+        self._last_status = ""
+        self._status_visible = False
 
     def _terminal_size(self):
         try:
@@ -21,45 +28,50 @@ class TrainingConsole:
         except (AttributeError, OSError):
             return 80, 24
 
-    def _prepare_terminal(self):
-        _width, rows = self._terminal_size()
-        if rows != self._rows:
-            self.stream.write(f"\033[1;{rows - 2}r\033[{rows - 2};1H")
-            self.stream.flush()
-            self._rows = rows
-        return rows
-
     def start(self):
-        if self.enabled:
-            self._prepare_terminal()
+        self._status_visible = False
+
+    def clear_status(self):
+        if self.enabled and self._status_visible:
+            self.stream.write("\r\033[2K")
+            self.stream.flush()
+            self._status_visible = False
+
+    def _redraw_status(self):
+        if self.enabled and self._last_status:
+            self.stream.write("\r\033[2K" + self._last_status)
+            self.stream.flush()
+            self._status_visible = True
+
+    def write_line(self, text, file=None):
+        """Emit a normal output line without corrupting the status line."""
+        self.clear_status()
+        print(text, file=file or self.stream, flush=True)
+        self._redraw_status()
 
     def finish(self):
-        if self.enabled and self._rows is not None:
-            rows = self._rows
-            self.stream.write(
-                f"\033[r\033[{rows - 1};1H\033[2K"
-                f"\033[{rows};1H\033[2K\033[{rows - 2};1H"
-            )
-            self.stream.flush()
-            self._rows = None
+        self.clear_status()
+        self._last_status = ""
 
     def format_sample(self, step, text):
         lines = [line.strip() for line in text.splitlines() if line.strip()]
         user = None
         joe = None
+        unlabeled = []
 
         for line in lines:
             if line.startswith("User:"):
                 user = line[len("User:"):].strip().strip("\"")
             elif line.startswith("Joe:"):
                 joe = line[len("Joe:"):].strip().strip("\"")
+            else:
+                unlabeled.append(line)
 
         if user is None:
-            user = lines[0] if lines else ""
+            user = unlabeled[0] if unlabeled else ""
         if joe is None:
-            first = lines[0] if lines else ""
-            remaining = [line for line in lines if line != first]
-            joe = remaining[0].strip().strip("\"") if remaining else ""
+            rest = unlabeled[1:] if (unlabeled and user == unlabeled[0]) else unlabeled
+            joe = rest[0].strip().strip("\"") if rest else ""
 
         result = [f"Sample at step {step}:",
                   f'    User: "{user}"',
@@ -68,7 +80,9 @@ class TrainingConsole:
 
     def print_sample(self, step, text):
         block = self.format_sample(step, text)
+        self.clear_status()
         print(block, file=self.stream, flush=True)
+        self._redraw_status()
 
     def update(self, step, total, loss=None, lr=None, steps_per_sec=None):
         pct = max(0.0, min(100.0, (step / total) * 100.0)) if total else 0.0
@@ -93,16 +107,6 @@ class TrainingConsole:
         bar_width = max(4, width - len(prefix) - len(suffix) - 2)
         filled = int(round((pct / 100.0) * bar_width))
         bar = "[" + ("█" * filled) + ("░" * (bar_width - filled)) + "]"
-
-        rows = self._prepare_terminal()
-        detail = detail[:width]
-        print(
-            f"\033[s\033[{rows - 1};1H"
-            f"\033[2K{prefix}{bar}{suffix}"
-            f"\033[{rows};1H"
-            f"\033[2K{detail}"
-            "\033[u",
-            end="",
-            file=self.stream,
-            flush=True,
-        )
+        line = f"{prefix}{bar}{suffix} {detail}"
+        self._last_status = line[:width]
+        self._redraw_status()

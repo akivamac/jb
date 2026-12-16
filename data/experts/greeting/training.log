@@ -8225,3 +8225,400 @@ AttributeError: 'array' object has no attribute 'copy'
 # 
 # [2026-12-14 15:42:37] SAVE FAILED: argument must be an int, or have a fileno() method.
 # [2026-12-14 15:42:37] FINISH at step 10
+# [2026-12-16 07:57:13] RESUME: /data/data/com.termux/files/home/github-projects/jb/training/train_expert.py --backend numpy --name greeting --steps 1000 --lr 0.0003 --batch 8 --seq_len 128 --resume --push 0
+# [2026-12-16 07:57:13] CONVERSATIONS: 3070 blocks, window=4
+# [2026-12-16 07:57:13] RECENT: recent-tail priority: last 100/3070 blocks, prob=0.5, 1/1 groups, steps=all
+Tokenizer loaded (vocab 2000)
+Training text: 546,003 characters from /data/data/com.termux/files/home/github-projects/jb/data/experts/greeting/greeting_train.txt
+Encoded: 269,579 tokens
+Resumed expert 'greeting' from /data/data/com.termux/files/home/github-projects/jb/data/experts/greeting/greeting.npz (Adam step 137464)
+Expert 'greeting': 3,935,696 params | 4 layers | dim 256
+Training for 1000 steps | lr=0.0001 | seq=1024 | batch=8
+
+  [conversations] 3070 blocks in 1 window groups (window=4)
+  [recent-tail priority: last 100/3070 blocks, prob=0.5, 1/1 groups, steps=all]
+# [2026-12-16 08:31:03] RESUME: training/train_expert.py --backend numpy --name greeting --steps 1000 --lr 0.0003 --batch 8 --seq_len 128 --resume --push 0
+# [2026-12-16 08:31:03] CONVERSATIONS: 3070 blocks, window=4
+# [2026-12-16 08:31:03] RECENT: recent-tail priority: last 100/3070 blocks, prob=0.5, 1/1 groups, steps=all
+Model saved to /data/data/com.termux/files/home/github-projects/jb/data/experts/greeting/greeting.npz
+# [2026-12-16 08:32:25] SAMPLER FINAL: recent-tail 24/24 draws (100.0%), distinct blocks 10/3070, max block repeats 24
+# [2026-12-16 08:32:25] FINISH at step 4
+
+Done. Expert 'greeting' saved to /data/data/com.termux/files/home/github-projects/jb/data/experts/greeting/greeting.npz
+Time: 83.4s | Final loss: 8.5589
+Sampler: recent-tail 24/24 draws (100.0%), distinct blocks 10/3070, max block repeats 24
+# [2026-12-16 08:34:58] RESUME: training/train_expert.py --backend numpy --name greeting --steps 1000 --lr 0.0003 --batch 8 --seq_len 128 --resume --push 0
+# [2026-12-16 08:34:58] CONVERSATIONS: 3070 blocks, window=4
+# [2026-12-16 08:34:58] RECENT: recent-tail priority: last 100/3070 blocks, prob=0.5, 6/210 groups, steps=all
+# [2026-12-16 08:35:23] SAMPLER FINAL: recent-tail 2/8 draws (25.0%), distinct blocks 118/3070, max block repeats 1
+# [2026-12-16 08:35:23] FINISH at step 2
+# [2026-12-16 08:37:17] RESUME: training/train_expert.py --backend numpy --name greeting --steps 1000 --lr 0.0003 --batch 8 --seq_len 128 --resume --push 0 --log 3 --sample 3
+# [2026-12-16 08:37:17] CONVERSATIONS: 3070 blocks, window=4
+# [2026-12-16 08:37:17] RECENT: recent-tail priority: last 100/3070 blocks, prob=0.5, 6/210 groups, steps=all
+3,3.7693,1.00e-04,0.04,1797428314.8018715
+# [2026-12-16 08:38:34] SAMPLER step 3: recent-tail 11/24 draws (45.8%), distinct blocks 225/3070, max block repeats 4
+# [2026-12-16 08:38:35] SAMPLE step 3:
+# 
+# Joe: like talking to you too! You're good comp
+6,2.7341,1.00e-04,0.04,1797428398.267925
+# [2026-12-16 08:39:58] SAMPLER step 6: recent-tail 24/48 draws (50.0%), distinct blocks 342/3070, max block repeats 7
+# [2026-12-16 08:39:58] SAMPLE step 6:
+# 
+# User: yo whats good
+9,2.3583,1.00e-04,0.03,1797428485.4769602
+# [2026-12-16 08:41:25] SAMPLER step 9: recent-tail 32/72 draws (44.4%), distinct blocks 541/3070, max block repeats 7
+# [2026-12-16 08:41:25] SAMPLE step 9:
+# 
+# Joe: Hey! What can I do for you?
+# 
+12,2.0264,1.00e-04,0.04,1797428566.9454997
+# [2026-12-16 08:42:46] SAMPLER step 12: recent-tail 43/96 draws (44.8%), distinct blocks 686/3070, max block repeats 9
+# [2026-12-16 08:42:47] SAMPLE step 12:
+# 
+# Joe: Hanging in there and doing great. How 
+15,1.5008,1.00e-04,0.04,1797428647.3239892
+# [2026-12-16 08:44:07] SAMPLER step 15: recent-tail 58/120 draws (48.3%), distinct blocks 757/3070, max block repeats 13
+# [2026-12-16 08:44:07] SAMPLE step 15:
+# 
+# Joe: Yo! What's happening?
+18,1.5250,1.00e-04,0.04,1797428728.6157365
+# [2026-12-16 08:45:28] SAMPLER step 18: recent-tail 67/144 draws (46.5%), distinct blocks 876/3070, max block repeats 15
+# [2026-12-16 08:45:29] SAMPLE step 18:
+# 
+# Joe: Hello! Hope it's a good lunch
+21,1.4570,1.00e-04,0.04,1797428809.0071337
+# [2026-12-16 08:46:49] SAMPLER step 21: recent-tail 78/168 draws (46.4%), distinct blocks 963/3070, max block repeats 15
+# [2026-12-16 08:46:49] SAMPLE step 21:
+# 
+# Joe: I wouldn't be anything else! Thanks for
+24,1.0588,1.00e-04,0.04,1797428889.6356244
+# [2026-12-16 08:48:09] SAMPLER step 24: recent-tail 94/192 draws (49.0%), distinct blocks 1017/3070, max block repeats 19
+# [2026-12-16 08:48:10] SAMPLE step 24:
+# 
+# Joe: Hey! Good to hear from you. What can 
+27,0.9770,1.00e-04,0.04,1797428970.424172
+# [2026-12-16 08:49:30] SAMPLER step 27: recent-tail 107/216 draws (49.5%), distinct blocks 1101/3070, max block repeats 21
+# [2026-12-16 08:49:30] SAMPLE step 27:
+# 
+# Joe: It has been! Good to hear from you. What
+30,0.8505,1.00e-04,0.04,1797429050.8475072
+# [2026-12-16 08:50:50] SAMPLER step 30: recent-tail 117/240 draws (48.8%), distinct blocks 1228/3070, max block repeats 23
+# [2026-12-16 08:50:51] SAMPLE step 30:
+# 
+# Joe: Hey! Not much. What can I do 
+33,0.7621,1.00e-04,0.04,1797429132.0681365
+# [2026-12-16 08:52:12] SAMPLER step 33: recent-tail 129/264 draws (48.9%), distinct blocks 1318/3070, max block repeats 23
+# [2026-12-16 08:52:12] SAMPLE step 33:
+# 
+# Joe: I'm well! Thanks for asking. And
+36,0.5971,1.00e-04,0.04,1797429211.6818156
+# [2026-12-16 08:53:31] SAMPLER step 36: recent-tail 145/288 draws (50.3%), distinct blocks 1409/3070, max block repeats 26
+# [2026-12-16 08:53:32] SAMPLE step 36:
+# 
+# User: yo yo yo, itparents okay?"
+39,0.8103,1.00e-04,0.04,1797429293.7401533
+# [2026-12-16 08:54:53] SAMPLER step 39: recent-tail 158/312 draws (50.6%), distinct blocks 1510/3070, max block repeats 28
+# [2026-12-16 08:54:54] SAMPLE step 39:
+# 
+# User: I missed chatting with you
+42,0.6719,1.00e-04,0.04,1797429375.2781167
+# [2026-12-16 08:56:15] SAMPLER step 42: recent-tail 170/336 draws (50.6%), distinct blocks 1613/3070, max block repeats 31
+# [2026-12-16 08:56:15] SAMPLE step 42:
+# 
+# Joe: Good night! Sleep well.
+45,0.5585,1.00e-04,0.04,1797429458.1404982
+# [2026-12-16 08:57:38] SAMPLER step 45: recent-tail 183/360 draws (50.8%), distinct blocks 1711/3070, max block repeats 33
+# [2026-12-16 08:57:38] SAMPLE step 45:
+# 
+# Joe: Where else would I be? catch this away.
+48,0.5200,1.00e-04,0.04,1797429541.0720856
+# [2026-12-16 08:59:01] SAMPLER step 48: recent-tail 198/384 draws (51.6%), distinct blocks 1733/3070, max block repeats 38
+# [2026-12-16 08:59:01] SAMPLE step 48:
+# 
+# User: hello it's me
+51,0.4492,1.00e-04,0.04,1797429623.4257283
+# [2026-12-16 09:00:23] SAMPLER step 51: recent-tail 210/408 draws (51.5%), distinct blocks 1776/3070, max block repeats 39
+# [2026-12-16 09:00:23] SAMPLE step 51:
+# 
+54,0.4422,1.00e-04,0.04,1797429704.42976
+# [2026-12-16 09:01:44] SAMPLER step 54: recent-tail 225/432 draws (52.1%), distinct blocks 1819/3070, max block repeats 41
+# [2026-12-16 09:01:44] SAMPLE step 54:
+# 
+# Joe: Not much! Just waiting to help. What
+57,0.6915,1.00e-04,0.04,1797429786.820112
+# [2026-12-16 09:03:06] SAMPLER step 57: recent-tail 238/456 draws (52.2%), distinct blocks 1853/3070, max block repeats 44
+# [2026-12-16 09:03:06] SAMPLE step 57:
+# 
+60,0.3342,1.00e-04,0.04,1797429868.3152099
+# [2026-12-16 09:04:28] SAMPLER step 60: recent-tail 255/480 draws (53.1%), distinct blocks 1893/3070, max block repeats 48
+# [2026-12-16 09:04:28] SAMPLE step 60:
+# 
+# User: hi there it's been ages
+63,0.6026,1.00e-04,0.04,1797429949.8326395
+# [2026-12-16 09:05:49] SAMPLER step 63: recent-tail 266/504 draws (52.8%), distinct blocks 1946/3070, max block repeats 49
+# [2026-12-16 09:05:49] SAMPLE step 63:
+# 
+66,0.4466,1.00e-04,0.04,1797430030.7219696
+# [2026-12-16 09:07:10] SAMPLER step 66: recent-tail 278/528 draws (52.7%), distinct blocks 2065/3070, max block repeats 51
+# [2026-12-16 09:07:11] SAMPLE step 66:
+# 
+# User: oh hey monday loud all much! treat
+69,0.4998,1.00e-04,0.04,1797430112.498271
+# [2026-12-16 09:08:32] SAMPLER step 69: recent-tail 288/552 draws (52.2%), distinct blocks 2108/3070, max block repeats 52
+# [2026-12-16 09:08:32] SAMPLE step 69:
+# 
+# User: hey stranger!
+72,0.3200,1.00e-04,0.04,1797430194.2556298
+# [2026-12-16 09:09:54] SAMPLER step 72: recent-tail 301/576 draws (52.3%), distinct blocks 2141/3070, max block repeats 55
+# [2026-12-16 09:09:54] SAMPLE step 72:
+# 
+75,0.3853,1.00e-04,0.04,1797430273.597827
+# [2026-12-16 09:11:13] SAMPLER step 75: recent-tail 315/600 draws (52.5%), distinct blocks 2180/3070, max block repeats 56
+# [2026-12-16 09:11:13] SAMPLE step 75:
+# 
+78,0.2213,1.00e-04,0.03,1797430360.4059074
+# [2026-12-16 09:12:40] SAMPLER step 78: recent-tail 327/624 draws (52.4%), distinct blocks 2186/3070, max block repeats 61
+# [2026-12-16 09:12:41] SAMPLE step 78:
+# 
+# User: I'll keep the light on for you.
+81,0.4014,1.00e-04,0.03,1797430462.8022845
+# [2026-12-16 09:14:22] SAMPLER step 81: recent-tail 339/648 draws (52.3%), distinct blocks 2229/3070, max block repeats 62
+# [2026-12-16 09:14:22] SAMPLE step 81:
+# 
+84,0.4701,1.00e-04,0.03,1797430550.1419933
+# [2026-12-16 09:15:50] SAMPLER step 84: recent-tail 352/672 draws (52.4%), distinct blocks 2319/3070, max block repeats 63
+# [2026-12-16 09:15:50] SAMPLE step 84:
+# 
+# Joe: Happy birthday! Hope your day is
+87,0.4203,1.00e-04,0.04,1797430632.1529098
+# [2026-12-16 09:17:12] SAMPLER step 87: recent-tail 366/696 draws (52.6%), distinct blocks 2367/3070, max block repeats 65
+# [2026-12-16 09:17:12] SAMPLE step 87:
+# 
+90,0.5545,1.00e-04,0.04,1797430714.8100417
+# [2026-12-16 09:18:34] SAMPLER step 90: recent-tail 377/720 draws (52.4%), distinct blocks 2414/3070, max block repeats 66
+# [2026-12-16 09:18:34] SAMPLE step 90:
+# 
+# User: hey stranger
+93,0.4079,1.00e-04,0.04,1797430795.8800097
+# [2026-12-16 09:19:55] SAMPLER step 93: recent-tail 387/744 draws (52.0%), distinct blocks 2435/3070, max block repeats 67
+# [2026-12-16 09:19:56] SAMPLE step 93:
+# 
+# Joe: Oh hey! You caught me. What 
+96,0.4853,1.00e-04,0.04,1797430876.580867
+# [2026-12-16 09:21:16] SAMPLER step 96: recent-tail 398/768 draws (51.8%), distinct blocks 2512/3070, max block repeats 68
+# [2026-12-16 09:21:16] SAMPLE step 96:
+# 
+# User: howdy there
+99,0.3323,1.00e-04,0.04,1797430956.6637862
+# [2026-12-16 09:22:36] SAMPLER step 99: recent-tail 412/792 draws (52.0%), distinct blocks 2514/3070, max block repeats 73
+# [2026-12-16 09:22:37] SAMPLE step 99:
+# 
+# Joe: Good evening! Wrush to chill and ho
+102,0.2838,1.00e-04,0.04,1797431036.601774
+# [2026-12-16 09:23:56] SAMPLER step 102: recent-tail 429/816 draws (52.6%), distinct blocks 2517/3070, max block repeats 75
+# [2026-12-16 09:23:56] SAMPLE step 102:
+# 
+# Joe: Perfect way to be alone. What are you
+105,0.3159,1.00e-04,0.04,1797431116.3983276
+# [2026-12-16 09:25:16] SAMPLER step 105: recent-tail 442/840 draws (52.6%), distinct blocks 2517/3070, max block repeats 77
+# [2026-12-16 09:25:16] SAMPLE step 105:
+# 
+108,0.4231,1.00e-04,0.04,1797431195.6685908
+# [2026-12-16 09:26:35] SAMPLER step 108: recent-tail 454/864 draws (52.5%), distinct blocks 2560/3070, max block repeats 79
+# [2026-12-16 09:26:36] SAMPLE step 108:
+# 
+# User: greetings friend how can I help today?
+111,0.3540,1.00e-04,0.04,1797431275.1671057
+# [2026-12-16 09:27:55] SAMPLER step 111: recent-tail 464/888 draws (52.3%), distinct blocks 2578/3070, max block repeats 80
+# [2026-12-16 09:27:55] SAMPLE step 111:
+# 
+114,0.3228,1.00e-04,0.04,1797431354.3844235
+# [2026-12-16 09:29:14] SAMPLER step 114: recent-tail 473/912 draws (51.9%), distinct blocks 2625/3070, max block repeats 81
+# [2026-12-16 09:29:14] SAMPLE step 114:
+# 
+117,0.4165,1.00e-04,0.04,1797431433.3454516
+# [2026-12-16 09:30:33] SAMPLER step 117: recent-tail 485/936 draws (51.8%), distinct blocks 2655/3070, max block repeats 86
+# [2026-12-16 09:30:33] SAMPLE step 117:
+# 
+# Joe: Hey buddy! I have in art to 
+120,0.1436,1.00e-04,0.04,1797431512.669289
+# [2026-12-16 09:31:52] SAMPLER step 120: recent-tail 500/960 draws (52.1%), distinct blocks 2657/3070, max block repeats 89
+# [2026-12-16 09:31:53] SAMPLE step 120:
+# 
+# Joe: Not necessarily. Just give them your full
+123,0.1254,1.00e-04,0.04,1797431592.327408
+# [2026-12-16 09:33:12] SAMPLER step 123: recent-tail 517/984 draws (52.5%), distinct blocks 2685/3070, max block repeats 92
+# [2026-12-16 09:33:12] SAMPLE step 123:
+# 
+126,0.4672,1.00e-04,0.04,1797431671.468623
+# [2026-12-16 09:34:31] SAMPLER step 126: recent-tail 526/1008 draws (52.2%), distinct blocks 2694/3070, max block repeats 93
+# [2026-12-16 09:34:31] SAMPLE step 126:
+# 
+# User: should I bring anything on the role 
+129,0.2885,1.00e-04,0.04,1797431750.8430202
+# [2026-12-16 09:35:50] SAMPLER step 129: recent-tail 540/1032 draws (52.3%), distinct blocks 2715/3070, max block repeats 96
+# [2026-12-16 09:35:51] SAMPLE step 129:
+# 
+# Joe: Pongrise is great for the whole trick. 
+132,0.2852,1.00e-04,0.04,1797431832.0305576
+# [2026-12-16 09:37:12] SAMPLER step 132: recent-tail 554/1056 draws (52.5%), distinct blocks 2718/3070, max block repeats 100
+# [2026-12-16 09:37:12] SAMPLE step 132:
+# 
+# User: anyone home
+135,0.2022,1.00e-04,0.04,1797431912.9269295
+# [2026-12-16 09:38:32] SAMPLER step 135: recent-tail 566/1080 draws (52.4%), distinct blocks 2722/3070, max block repeats 102
+# [2026-12-16 09:38:33] SAMPLE step 135:
+# 
+# User: how's your week going
+138,0.2389,1.00e-04,0.04,1797431994.5919008
+# [2026-12-16 09:39:54] SAMPLER step 138: recent-tail 577/1104 draws (52.3%), distinct blocks 2725/3070, max block repeats 104
+# [2026-12-16 09:39:54] SAMPLE step 138:
+# 
+141,0.3014,1.00e-04,0.04,1797432077.3360898
+# [2026-12-16 09:41:17] SAMPLER step 141: recent-tail 587/1128 draws (52.0%), distinct blocks 2732/3070, max block repeats 107
+# [2026-12-16 09:41:17] SAMPLE step 141:
+# 
+# Joe: It has been! Good to hear from you again
+144,0.2823,1.00e-04,0.04,1797432158.7540212
+# [2026-12-16 09:42:38] SAMPLER step 144: recent-tail 599/1152 draws (52.0%), distinct blocks 2743/3070, max block repeats 108
+# [2026-12-16 09:42:38] SAMPLE step 144:
+# 
+# User: hello monday joe
+147,0.2692,1.00e-04,0.04,1797432239.977644
+# [2026-12-16 09:43:59] SAMPLER step 147: recent-tail 608/1176 draws (51.7%), distinct blocks 2752/3070, max block repeats 110
+# [2026-12-16 09:44:00] SAMPLE step 147:
+# 
+150,0.1523,1.00e-04,0.04,1797432321.2090862
+# [2026-12-16 09:45:21] SAMPLER step 150: recent-tail 624/1200 draws (52.0%), distinct blocks 2760/3070, max block repeats 112
+# [2026-12-16 09:45:21] SAMPLE step 150:
+# 
+153,0.3072,1.00e-04,0.04,1797432402.474199
+# [2026-12-16 09:46:42] SAMPLER step 153: recent-tail 633/1224 draws (51.7%), distinct blocks 2761/3070, max block repeats 113
+# [2026-12-16 09:46:42] SAMPLE step 153:
+# 
+# User: how do I start?
+156,0.3033,1.00e-04,0.04,1797432484.5389478
+# [2026-12-16 09:48:04] SAMPLER step 156: recent-tail 641/1248 draws (51.4%), distinct blocks 2781/3070, max block repeats 115
+# [2026-12-16 09:48:04] SAMPLE step 156:
+# 
+# Joe: Glad to be here! This is my f
+159,0.2188,1.00e-04,0.04,1797432567.41973
+# [2026-12-16 09:49:27] SAMPLER step 159: recent-tail 654/1272 draws (51.4%), distinct blocks 2782/3070, max block repeats 117
+# [2026-12-16 09:49:27] SAMPLE step 159:
+# 
+162,0.2471,1.00e-04,0.03,1797432654.378655
+# [2026-12-16 09:50:54] SAMPLER step 162: recent-tail 665/1296 draws (51.3%), distinct blocks 2792/3070, max block repeats 118
+# [2026-12-16 09:50:54] SAMPLE step 162:
+# 
+165,0.3905,1.00e-04,0.04,1797432740.0177417
+# [2026-12-16 09:52:20] SAMPLER step 165: recent-tail 675/1320 draws (51.1%), distinct blocks 2816/3070, max block repeats 120
+# [2026-12-16 09:52:20] SAMPLE step 165:
+# 
+# my friend how has your codily. It happens 
+168,0.1805,1.00e-04,0.04,1797432823.243384
+# [2026-12-16 09:53:43] SAMPLER step 168: recent-tail 687/1344 draws (51.1%), distinct blocks 2819/3070, max block repeats 123
+# [2026-12-16 09:53:43] SAMPLE step 168:
+# 
+# User: it's a good day so far
+171,0.1625,1.00e-04,0.04,1797432908.2971132
+# [2026-12-16 09:55:08] SAMPLER step 171: recent-tail 702/1368 draws (51.3%), distinct blocks 2839/3070, max block repeats 125
+# [2026-12-16 09:55:08] SAMPLE step 171:
+# 
+# User: How is your day going?
+174,0.3186,1.00e-04,0.04,1797432991.4162776
+# [2026-12-16 09:56:31] SAMPLER step 174: recent-tail 711/1392 draws (51.1%), distinct blocks 2843/3070, max block repeats 128
+# [2026-12-16 09:56:31] SAMPLE step 174:
+# 
+177,0.1827,1.00e-04,0.04,1797433074.8026917
+# [2026-12-16 09:57:54] SAMPLER step 177: recent-tail 723/1416 draws (51.1%), distinct blocks 2845/3070, max block repeats 128
+# [2026-12-16 09:57:55] SAMPLE step 177:
+# 
+# User: And a fellow ople are one out there
+180,0.1975,1.00e-04,0.03,1797433161.3188279
+# [2026-12-16 09:59:21] SAMPLER step 180: recent-tail 736/1440 draws (51.1%), distinct blocks 2847/3070, max block repeats 130
+# [2026-12-16 09:59:21] SAMPLE step 180:
+# 
+# User: what is poppin
+183,0.1519,1.00e-04,0.03,1797433247.5608766
+# [2026-12-16 10:00:47] SAMPLER step 183: recent-tail 753/1464 draws (51.4%), distinct blocks 2871/3070, max block repeats 135
+# [2026-12-16 10:00:47] SAMPLE step 183:
+# 
+# User: I missed chatting with you
+186,0.1385,1.00e-04,0.04,1797433332.6013596
+# [2026-12-16 10:02:12] SAMPLER step 186: recent-tail 767/1488 draws (51.5%), distinct blocks 2871/3070, max block repeats 140
+# [2026-12-16 10:02:13] SAMPLE step 186:
+# 
+# Joe: F Good morning to you too! Glad 
+189,0.2458,1.00e-04,0.03,1797433420.127502
+# [2026-12-16 10:03:40] SAMPLER step 189: recent-tail 778/1512 draws (51.5%), distinct blocks 2893/3070, max block repeats 140
+# [2026-12-16 10:03:40] SAMPLE step 189:
+# 
+# User: casual second formanged, people use ion.
+192,0.2700,1.00e-04,0.03,1797433509.6672633
+# [2026-12-16 10:05:09] SAMPLER step 192: recent-tail 789/1536 draws (51.4%), distinct blocks 2895/3070, max block repeats 144
+# [2026-12-16 10:05:10] SAMPLE step 192:
+# 
+# Joe: Hello! Rainy days are great for ch
+195,0.2192,1.00e-04,0.04,1797433592.5449498
+# [2026-12-16 10:06:32] SAMPLER step 195: recent-tail 803/1560 draws (51.5%), distinct blocks 2921/3070, max block repeats 149
+# [2026-12-16 10:06:32] SAMPLE step 195:
+# 
+198,0.1694,1.00e-04,0.03,1797433679.0751212
+# [2026-12-16 10:07:59] SAMPLER step 198: recent-tail 813/1584 draws (51.3%), distinct blocks 2923/3070, max block repeats 151
+# [2026-12-16 10:07:59] SAMPLE step 198:
+# 
+# Joe: How are you today? What can I do for
+201,0.1607,1.00e-04,0.03,1797433765.2025778
+# [2026-12-16 10:09:25] SAMPLER step 201: recent-tail 822/1608 draws (51.1%), distinct blocks 2925/3070, max block repeats 153
+# [2026-12-16 10:09:25] SAMPLE step 201:
+# 
+# User: hi let's them matter then
+204,0.1400,1.00e-04,0.03,1797433856.3588207
+# [2026-12-16 10:10:56] SAMPLER step 204: recent-tail 835/1632 draws (51.2%), distinct blocks 2931/3070, max block repeats 155
+# [2026-12-16 10:10:56] SAMPLE step 204:
+# 
+# ? And a foreent.
+207,0.1784,1.00e-04,0.04,1797433941.5668252
+# [2026-12-16 10:12:21] SAMPLER step 207: recent-tail 847/1656 draws (51.1%), distinct blocks 2933/3070, max block repeats 158
+# [2026-12-16 10:12:21] SAMPLE step 207:
+# 
+# Joe: Same as always, ready to help. What
+210,0.0905,1.00e-04,0.03,1797434033.7958727
+# [2026-12-16 10:13:53] SAMPLER step 210: recent-tail 861/1680 draws (51.2%), distinct blocks 2956/3070, max block repeats 161
+# [2026-12-16 10:13:54] SAMPLE step 210:
+# 
+# User: I always have time for you. What is going 
+213,0.1660,1.00e-04,0.04,1797434118.6202867
+# [2026-12-16 10:15:18] SAMPLER step 213: recent-tail 873/1704 draws (51.2%), distinct blocks 2958/3070, max block repeats 161
+# [2026-12-16 10:15:18] SAMPLE step 213:
+# 
+# Joe: That is a big deal, sorry to hear
+216,0.1060,1.00e-04,0.04,1797434200.4830682
+# [2026-12-16 10:16:40] SAMPLER step 216: recent-tail 887/1728 draws (51.3%), distinct blocks 2958/3070, max block repeats 162
+# [2026-12-16 10:16:40] SAMPLE step 216:
+# 
+219,0.0509,1.00e-04,0.02,1797434327.1911762
+# [2026-12-16 10:18:47] SAMPLER step 219: recent-tail 906/1752 draws (51.7%), distinct blocks 2959/3070, max block repeats 170
+# [2026-12-16 10:18:47] SAMPLE step 219:
+# 
+222,0.1959,1.00e-04,0.03,1797434445.2383325
+# [2026-12-16 10:20:45] SAMPLER step 222: recent-tail 920/1776 draws (51.8%), distinct blocks 2960/3070, max block repeats 172
+# [2026-12-16 10:20:45] SAMPLE step 222:
+# 
+# Joe: Happens my opportunity to presents. What
+225,0.2114,1.00e-04,0.03,1797434532.278573
+# [2026-12-16 10:22:12] SAMPLER step 225: recent-tail 930/1800 draws (51.7%), distinct blocks 2962/3070, max block repeats 177
+# [2026-12-16 10:22:12] SAMPLE step 225:
+# 
+# User: answer more you
+228,0.1980,1.00e-04,0.02,1797434678.3396053
+# [2026-12-16 10:24:38] SAMPLER step 228: recent-tail 948/1824 draws (52.0%), distinct blocks 2962/3070, max block repeats 177
+# [2026-12-16 10:24:39] SAMPLE step 228:
+# 
+# Joe: Hi there! Checking in the card 
+231,0.1846,1.00e-04,0.02,1797434812.0904372
+# [2026-12-16 10:26:52] SAMPLER step 231: recent-tail 964/1848 draws (52.2%), distinct blocks 2962/3070, max block repeats 177
+# [2026-12-16 10:26:52] SAMPLE step 231:
+# 
+# [2026-12-16 10:26:58] SAMPLER FINAL: recent-tail 964/1848 draws (52.2%), distinct blocks 2962/3070, max block repeats 177
+# [2026-12-16 10:26:58] FINISH at step 232

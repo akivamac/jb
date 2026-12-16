@@ -595,9 +595,9 @@ class JoeBrain:
             offsets.append(offsets[-1] + len(t))
         return prompt_len + bisect_right(offsets, best) - 1
 
-    def generate_fast(self, tokenizer, prompt, max_new=120, temperature=0.8):
+    def generate_fast(self, tokenizer, prompt, max_new=120, temperature=0.8, stops=None):
         """Fast generation using KV cache (prefill + forward_one)."""
-        STOPS = ['\nUser:', '\nJoe:']
+        STOPS = ['\nUser:', '\nJoe:'] if stops is None else stops
         ids = tokenizer.encode(prompt)
         if max_new <= 0:
             return tokenizer.decode(ids)

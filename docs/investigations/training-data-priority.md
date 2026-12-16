@@ -1,5 +1,11 @@
 # Investigation: new-data priority and overtraining on narrow slices (issue #8)
 
+> Status (2026-12-16): the recent-tail sampler, trailing-group fix, sampler
+> instrumentation, and router priority described here have been implemented.
+> Current behavior is documented in
+> [`../new-data-priority.md`](../new-data-priority.md); this file preserves the
+> original read-only investigation.
+
 Scope: read-only investigation. No training was started, no code was changed, and
 nothing was committed. Corpus contents were only inspected for format/size;
 `.env.local` and `data/api_key` were not touched.

@@ -13,7 +13,7 @@ Review inputs:
 
 Read the applicable training brief, data/experts/BRIEF_WRITING_STANDARDS.md, TRAINING_DATA_STANDARDS.md, and the relevant candidate-pipeline instructions in README.md. Inspect the current candidate file and, when needed to verify compatibility, the cleaning and merge validators.
 
-Review every block independently. Use the same boundaries as the merge loader: blank lines and comment lines terminate a block; numbering starts at 0. Review all candidate pairs, including each turn in a multi-turn block. Treat explicitly marked prev: content as context only and train: content as the training target; verify that this format is supported by the current pipeline before marking such a block merge-ready.
+Review every block independently. Use the same boundaries as the merge loader: blank lines separate blocks; leading comment lines outside a block are ignored, while a `#` line after a block has started is content. Numbering starts at 0. Review all candidate pairs, including each turn in a multi-turn block. Treat explicitly marked prev: content as context only and train: content as the training target; verify that this format is supported by the current pipeline before marking such a block merge-ready.
 
 For each block, assess whether:
 - every answer addresses the actual user request and fits the named expert and applicable brief;

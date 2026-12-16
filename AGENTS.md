@@ -25,6 +25,8 @@
 - Refer to the ensemble as the **existing experts**; its membership can change.
 - Communicate briefly and directly. When a path forward is unclear, explain
   viable options rather than stopping at an obstacle.
+- Keep reports short and avoid overwhelming output. If a report would exceed
+  about 15 lines, end it with a concise summary.
 - Always end replies with a brief, relevant follow-up question, even when the
   main request has been answered.
 
@@ -84,6 +86,8 @@ pipeline.
 - Training is normally managed from `python3 training_server.py` at
   `http://localhost:9091`; inspect the dashboard and script behavior before
   starting or stopping jobs.
+- For expert training runs, use at most 500 steps and save a checkpoint every
+  50 steps (`--save 50`; use 25 if a shorter interval is requested).
 - Use the smallest relevant test or check for code changes. For expert behavior,
   use the dashboard test chat/suite or the appropriate model-check script.
 - Do not recreate the deleted overnight/master/chain watcher scripts; the
