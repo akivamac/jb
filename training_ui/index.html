@@ -992,6 +992,48 @@ body.dark .main .section-label { background: var(--bg); }
 .locks-btn:hover { border-color: var(--accent); color: var(--accent); }
 
 /* ============ Toasts (feat 84) ============ */
+/* Generation page */
+.gen-layout { display:grid; grid-template-columns: minmax(0,1.2fr) minmax(0,1fr); gap:16px; align-items:start; }
+.gen-panel { background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:16px; box-shadow:var(--shadow); min-width:0; }
+.gen-panel-title { font-size:12px; font-weight:600; color:var(--text-dim); text-transform:uppercase; letter-spacing:0.4px; margin-bottom:10px; }
+.gen-grid { display:grid; grid-template-columns:1fr 1fr; gap:10px 12px; }
+.gen-field { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--text-dim); min-width:0; }
+.gen-field > span { font-weight:500; }
+.gen-field input[type="text"], .gen-field input[type="number"], .gen-field select { padding:7px 9px; font-size:13px; border:1px solid var(--border); border-radius:6px; background:var(--bg); color:var(--text); min-width:0; }
+.gen-field input:focus, .gen-field select:focus { border-color:var(--accent); outline:none; }
+.gen-field-wide { grid-column:1 / -1; }
+.gen-check { display:inline-flex; align-items:center; gap:8px; font-size:13px; color:var(--text); min-height:34px; }
+.gen-brief-toolbar { display:flex; align-items:center; gap:8px; margin-bottom:6px; }
+.gen-briefs { max-height:220px; overflow:auto; border:1px solid var(--border); border-radius:6px; background:var(--bg); padding:6px; }
+.gen-brief-item { display:flex; align-items:flex-start; gap:8px; padding:5px 4px; font-size:12px; color:var(--text); border-bottom:1px solid var(--border); }
+.gen-brief-item:last-child { border-bottom:none; }
+.gen-brief-item input { margin-top:2px; }
+.gen-brief-name { font-family:'SF Mono',monospace; word-break:break-word; }
+.gen-brief-meta { color:var(--text-dim); margin-left:auto; white-space:nowrap; padding-left:8px; }
+.gen-status-idle { font-size:13px; color:var(--text-dim); }
+.gen-status-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 12px; }
+.gen-kv { font-size:12px; min-width:0; }
+.gen-kv .k { color:var(--text-dim); display:block; margin-bottom:2px; }
+.gen-kv .v { color:var(--text); font-family:'SF Mono',monospace; word-break:break-word; white-space:pre-wrap; }
+.gen-pill { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:600; border:1px solid var(--border); background:var(--bg); color:var(--text-dim); }
+.gen-pill.running { color:var(--accent); border-color:var(--accent); background:var(--accent-light); }
+.gen-pill.ok { color:var(--success); border-color:var(--success); background:var(--success-light); }
+.gen-pill.err { color:var(--error); border-color:var(--error); background:var(--error-light); }
+.gen-pill.warn { color:var(--warn); border-color:var(--warn); background:var(--warn-light); }
+.gen-progress { margin-top:10px; }
+.gen-progress-bar { height:8px; background:var(--border); border-radius:4px; overflow:hidden; }
+.gen-progress-fill { height:100%; background:var(--accent); border-radius:4px; transition:width .2s; }
+.gen-log { margin:0; max-height:320px; overflow:auto; padding:12px; background:#0f1720; color:#d7e2ea; border-radius:6px; font-size:12px; line-height:1.45; white-space:pre-wrap; word-break:break-word; border:1px solid #22303c; }
+body.dark .gen-log { background:#090d11; }
+.gen-error { margin-top:10px; padding:8px 10px; border-radius:6px; background:var(--error-light); color:var(--error); font-size:12px; border:1px solid rgba(207,34,46,.25); }
+.gen-review-state { font-size:12px; color:var(--text); display:grid; gap:6px; }
+.gen-review-row { display:flex; justify-content:space-between; gap:10px; border-bottom:1px dashed var(--border); padding-bottom:4px; }
+.gen-review-row:last-child { border-bottom:none; padding-bottom:0; }
+.gen-review-row .k { color:var(--text-dim); }
+.gen-review-row .v { font-family:'SF Mono',monospace; text-align:right; word-break:break-word; }
+@media (max-width: 900px) { .gen-layout { grid-template-columns:1fr; } }
+@media (max-width: 640px) { .gen-grid { grid-template-columns:1fr; } .gen-status-grid { grid-template-columns:1fr; } }
+
 #toast-container {
   position: fixed;
   top: 70px;
@@ -1404,6 +1446,8 @@ details.panel > summary .feat-badge {
     JoeBrain Training Dashboard
   </h1>
   <nav class="header-right" id="header-actions" aria-label="Dashboard actions">
+    <a href="#" id="nav-experts" onclick="showPage('experts');return false;" style="color:var(--accent);font-size:13px;text-decoration:none;margin-right:8px;font-weight:600">Experts</a>
+    <a href="#" id="nav-generation" onclick="showPage('generation');return false;" style="color:var(--text-dim);font-size:13px;text-decoration:none;margin-right:8px">Generation</a>
     <a href="tools.html" style="color:var(--text-dim);font-size:13px;text-decoration:none;margin-right:8px">Tools</a>
     <span class="port-badge">port 9091</span>
     <button type="button" class="btn btn-thern" id="thern-btn" onclick="startThern()">Start thern.py</button>
@@ -1440,7 +1484,7 @@ details.panel > summary .feat-badge {
   </div>
 </div>
 
-<div class="main">
+<div class="main" id="page-experts">
   <div class="section-label" style="display:flex;align-items:center;gap:10px">
     Experts
   </div>
@@ -1466,6 +1510,86 @@ details.panel > summary .feat-badge {
     <span class="queue-label">Queue:</span>
     <span id="queue-items"></span>
     <button type="button" class="queue-all-btn" onclick="queueAll()">Queue under-goal</button>
+  </div>
+</div>
+
+<div class="main hidden" id="page-generation">
+  <div class="section-label" style="display:flex;align-items:center;gap:10px;justify-content:space-between">
+    <span>Generation</span>
+    <span style="font-size:12px;color:var(--text-dim);font-weight:400;text-transform:none;letter-spacing:0">Stage candidates into <span class="mono">dirty-data.txt</span> (no training / no live Qwen calls)</span>
+  </div>
+
+  <div class="gen-layout">
+    <div class="gen-panel">
+      <div class="gen-panel-title">New generation run</div>
+      <div class="gen-grid">
+        <label class="gen-field"><span>Expert</span>
+          <select id="gen-expert" onchange="onGenExpertChange()"></select>
+        </label>
+        <label class="gen-field"><span>Target pairs (optional)</span>
+          <input type="number" id="gen-target-pairs" min="1" placeholder="auto from brief">
+        </label>
+        <label class="gen-field"><span>Transport / model</span>
+          <input type="text" id="gen-model" value="opencode/big-pickle" placeholder="opencode/big-pickle">
+        </label>
+        <label class="gen-field"><span>Transport</span>
+          <select id="gen-transport">
+            <option value="opencode" selected>opencode CLI</option>
+            <option value="openai">openai-compatible</option>
+          </select>
+        </label>
+        <label class="gen-field gen-field-wide"><span>Base URL (openai transport)</span>
+          <input type="text" id="gen-base-url" placeholder="https://host/v1">
+        </label>
+        <label class="gen-field"><span>Max workers</span>
+          <input type="text" id="gen-max-workers" placeholder="auto">
+        </label>
+        <label class="gen-field"><span>Fresh progress</span>
+          <label class="gen-check"><input type="checkbox" id="gen-fresh-progress"> reset saved ledger for selected briefs</label>
+        </label>
+      </div>
+      <div class="gen-field" style="margin-top:10px">
+        <span>Briefs (select one or more; queue runs sequentially)</span>
+        <div class="gen-brief-toolbar">
+          <button type="button" class="btn-mini" onclick="selectAllBriefs(true)">All</button>
+          <button type="button" class="btn-mini" onclick="selectAllBriefs(false)">None</button>
+          <span id="gen-brief-count" style="font-size:12px;color:var(--text-dim)"></span>
+        </div>
+        <div id="gen-briefs" class="gen-briefs" aria-label="Briefs"></div>
+      </div>
+      <div class="panel-actions" style="margin-top:12px">
+        <button type="button" class="btn btn-train" id="gen-start-btn" onclick="startGeneration()">Start generation</button>
+        <button type="button" class="btn btn-stop" id="gen-stop-btn" onclick="stopGeneration()" style="display:none">Stop</button>
+        <span id="gen-action-note" style="font-size:12px;color:var(--text-dim)"></span>
+      </div>
+      <div id="gen-error" class="gen-error" style="display:none"></div>
+    </div>
+
+    <div class="gen-panel">
+      <div class="gen-panel-title">Status</div>
+      <div id="gen-status" class="gen-status">
+        <div class="gen-status-idle">No generation run yet.</div>
+      </div>
+      <div class="gen-panel-title" style="margin-top:14px">Review / merge state</div>
+      <div id="gen-review-state" class="gen-review-state">
+        <div class="gen-status-idle">Select an expert to inspect dirty-data/review state.</div>
+      </div>
+      <div class="panel-actions" style="margin-top:10px">
+        <button type="button" class="btn-mini" onclick="refreshGenerationState()">Refresh state</button>
+        <button type="button" class="btn-mini" onclick="runPrepData()" id="gen-prep-btn">Clean staged candidates</button>
+        <button type="button" class="btn-mini" onclick="runMergeData()" id="gen-merge-btn">Merge accepted</button>
+        <label class="gen-check" style="font-size:12px;color:var(--text-dim)"><input type="checkbox" id="gen-merge-v2"> require v2</label>
+      </div>
+      <div id="gen-review-note" style="margin-top:8px;font-size:12px;color:var(--text-dim)"></div>
+    </div>
+  </div>
+
+  <div class="gen-panel" style="margin-top:16px">
+    <div class="gen-panel-title" style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+      <span>Live log</span>
+      <span id="gen-log-meta" style="font-size:11px;color:var(--text-dim);font-weight:400"></span>
+    </div>
+    <pre id="gen-log" class="gen-log">No generation output yet.</pre>
   </div>
 </div>
 
@@ -1577,10 +1701,38 @@ let smoothEnabled = false;  // EMA smoothing toggle for the loss curve
 let detailResizeObserver = null;  // ResizeObserver for the detail chart
 let evalCache = {};  // {name:[{ts,seed,correct,total,accuracy}]}
 
+let currentPage = 'experts';
+let genPollTimer = null;
+let genLastJobId = null;
+
+function showPage(page) {
+  currentPage = page === 'generation' ? 'generation' : 'experts';
+  const expertsPage = document.getElementById('page-experts');
+  const gen = document.getElementById('page-generation');
+  const detail = document.getElementById('detail-page');
+  if (detail) detail.classList.remove('active');
+  if (expertsPage) expertsPage.classList.toggle('hidden', currentPage !== 'experts');
+  if (gen) gen.classList.toggle('hidden', currentPage !== 'generation');
+  document.querySelectorAll('#nav-experts,#nav-generation').forEach(a => {
+    const active = (a.id === 'nav-' + currentPage);
+    a.style.color = active ? 'var(--accent)' : 'var(--text-dim)';
+    a.style.fontWeight = active ? '600' : '400';
+  });
+  closeMobileMenu();
+  if (currentPage === 'generation') {
+    ensureGenExperts();
+    refreshGenerationState();
+    startGenPolling();
+  } else {
+    stopGenPolling();
+  }
+}
+
 function setMobileMenuOpen(open) {
   document.body.classList.toggle('mobile-nav-open', open);
   const toggle = document.getElementById('mobile-menu-toggle');
   const overlay = document.getElementById('mobile-nav-overlay');
+  if (!toggle || !overlay) return;
   toggle.setAttribute('aria-expanded', String(open));
   toggle.setAttribute('aria-label', open ? 'Close dashboard menu' : 'Open dashboard menu');
   overlay.setAttribute('aria-hidden', String(!open));
@@ -1589,6 +1741,304 @@ function setMobileMenuOpen(open) {
 function toggleMobileMenu() {
   setMobileMenuOpen(!document.body.classList.contains('mobile-nav-open'));
 }
+
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+
+async function ensureGenExperts() {
+  const sel = document.getElementById('gen-expert');
+  if (!sel) return;
+  if (!experts.length) {
+    try { await fetchExperts(); } catch (_) {}
+  }
+  const names = experts.map(e => e.name).filter(Boolean);
+  const prev = sel.value;
+  sel.innerHTML = names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('') || '<option value="">No experts</option>';
+  if (prev && names.includes(prev)) sel.value = prev;
+  if (!sel.value && names.length) sel.value = names[0];
+  await loadGenerationBriefs();
+}
+
+async function onGenExpertChange() {
+  await loadGenerationBriefs();
+  await refreshGenerationState(true);
+}
+
+async function loadGenerationBriefs() {
+  const expert = document.getElementById('gen-expert')?.value || '';
+  const box = document.getElementById('gen-briefs');
+  const count = document.getElementById('gen-brief-count');
+  if (!box) return;
+  if (!expert) { box.innerHTML = '<div class="gen-status-idle">No expert selected.</div>'; if(count) count.textContent=''; return; }
+  box.innerHTML = '<div class="gen-status-idle">Loading briefs…</div>';
+  try {
+    const res = await fetch(API + '/api/generation/briefs?expert=' + encodeURIComponent(expert));
+    const data = await res.json();
+    if (!res.ok || data.error) throw new Error(data.error || ('HTTP ' + res.status));
+    const briefs = data.briefs || [];
+    if (!briefs.length) {
+      box.innerHTML = '<div class="gen-status-idle">No briefs found in training_briefs/.</div>';
+    } else {
+      box.innerHTML = briefs.map(b => {
+        const meta = [];
+        if (b.target_pairs != null) meta.push(b.target_pairs + 'p target');
+        if (b.progress && b.progress.pairs != null) meta.push('saved ' + b.progress.pairs);
+        return `<label class="gen-brief-item">
+          <input type="checkbox" class="gen-brief-cb" value="${esc(b.name)}">
+          <span class="gen-brief-name">${esc(b.name)}</span>
+          <span class="gen-brief-meta">${esc(meta.join(' · ') || '')}</span>
+        </label>`;
+      }).join('');
+    }
+    if (count) count.textContent = briefs.length + ' brief(s)';
+  } catch (e) {
+    box.innerHTML = `<div class="gen-error">Failed to load briefs: ${esc(e.message)}</div>`;
+    if (count) count.textContent = '';
+  }
+}
+
+function selectAllBriefs(checked) {
+  document.querySelectorAll('.gen-brief-cb').forEach(cb => { cb.checked = !!checked; });
+  updateGenBriefCount();
+}
+
+function updateGenBriefCount() {
+  const n = document.querySelectorAll('.gen-brief-cb:checked').length;
+  const total = document.querySelectorAll('.gen-brief-cb').length;
+  const count = document.getElementById('gen-brief-count');
+  if (count) count.textContent = n + '/' + total + ' selected';
+}
+document.addEventListener('change', (e) => { if (e.target && e.target.classList && e.target.classList.contains('gen-brief-cb')) updateGenBriefCount(); });
+
+function getSelectedBriefs() {
+  return [...document.querySelectorAll('.gen-brief-cb:checked')].map(cb => cb.value);
+}
+
+function setGenBusy(busy) {
+  const start = document.getElementById('gen-start-btn');
+  const stop = document.getElementById('gen-stop-btn');
+  if (start) start.style.display = busy ? 'none' : '';
+  if (stop) stop.style.display = busy ? '' : 'none';
+}
+
+function fmtTs(sec) {
+  if (!sec) return '—';
+  try { return new Date(sec * 1000).toLocaleTimeString(); } catch (_) { return '—'; }
+}
+
+function genStatusPill(status) {
+  const s = String(status || 'idle');
+  const cls = s === 'running' || s === 'stopping' ? 'running' : (s === 'completed' ? 'ok' : (s === 'failed' ? 'err' : (s === 'stopped' ? 'warn' : '')));
+  return `<span class="gen-pill ${cls}">${esc(s)}</span>`;
+}
+
+function renderGenerationStatus(job) {
+  const el = document.getElementById('gen-status');
+  if (!el) return;
+  if (!job) {
+    el.innerHTML = '<div class="gen-status-idle">No generation run yet.</div>';
+    setGenBusy(false);
+    return;
+  }
+  setGenBusy(job.status === 'running' || job.status === 'stopping');
+  const target = job.pairs_target || job.planned_target_pairs || null;
+  const saved = job.pairs_saved != null ? job.pairs_saved : (job.pairs_saved_total || 0);
+  const pct = target ? Math.max(0, Math.min(100, (Number(saved) / Number(target)) * 100)) : null;
+  const eta = (job.status === 'running' && target && job.started_at && Number(saved) > 0) ? (() => {
+    const elapsed = Math.max(1, (Date.now()/1000) - job.started_at);
+    const rate = Number(saved) / elapsed; // pairs/sec rough
+    const remain = Math.max(0, Number(target) - Number(saved));
+    if (!rate) return null;
+    const sec = Math.round(remain / rate);
+    return sec < 120 ? sec + 's' : Math.round(sec/60) + 'm';
+  })() : null;
+  el.innerHTML = `
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+      ${genStatusPill(job.status)}
+      <span style="font-size:12px;color:var(--text-dim)">${esc(job.expert || '')}</span>
+      <span style="font-size:12px;color:var(--text-dim);margin-left:auto">${esc(job.id || '')}</span>
+    </div>
+    <div class="gen-status-grid">
+      <div class="gen-kv"><span class="k">Briefs</span><span class="v">${esc((job.briefs||[]).join(', ') || '—')}</span></div>
+      <div class="gen-kv"><span class="k">Model / transport</span><span class="v">${esc((job.model||'—') + ' / ' + (job.transport||'—'))}</span></div>
+      <div class="gen-kv"><span class="k">Pairs progress</span><span class="v">${esc((saved != null ? saved : '—') + (target ? ' / ' + target : ''))}${eta ? ` (ETA ~${esc(eta)})` : ''}</span></div>
+      <div class="gen-kv"><span class="k">Round / totals</span><span class="v">${esc((job.last_round_pairs != null ? '+'+job.last_round_pairs+' last' : '—') + ' · blocks ' + (job.blocks_saved_total||0))}</span></div>
+      <div class="gen-kv"><span class="k">Started / updated</span><span class="v">${esc(fmtTs(job.started_at) + ' / ' + fmtTs(job.updated_at))}</span></div>
+      <div class="gen-kv"><span class="k">Exit / error</span><span class="v">${esc(job.error || (job.rc != null ? 'rc ' + job.rc : '—'))}</span></div>
+    </div>
+    ${target ? `<div class="gen-progress"><div class="progress-text mono" style="margin-bottom:4px">${pct.toFixed(1)}% of target pairs</div><div class="gen-progress-bar"><div class="gen-progress-fill" style="width:${pct}%"></div></div></div>` : ''}
+    <div class="gen-kv" style="margin-top:10px"><span class="k">Last line</span><span class="v">${esc(job.last_line || '—')}</span></div>`;
+}
+
+function renderGenerationReviewState(state) {
+  const el = document.getElementById('gen-review-state');
+  if (!el) return;
+  if (!state) { el.innerHTML = '<div class="gen-status-idle">Select an expert to inspect dirty-data/review state.</div>'; return; }
+  const r = state.review || {};
+  const r2 = state.review_v2 || {};
+  const shaShort = state.dirty_sha256 ? state.dirty_sha256.slice(0, 12) + '…' : '—';
+  const ledgerEntries = state.progress && typeof state.progress === 'object' ? Object.keys(state.progress).length : 0;
+  el.innerHTML = `
+    <div class="gen-review-row"><span class="k">dirty-data.txt</span><span class="v">${state.dirty_exists ? `${state.dirty_pairs} pairs · ${state.dirty_bytes} bytes` : 'missing'}</span></div>
+    <div class="gen-review-row"><span class="k">dirty-data sha256</span><span class="v">${esc(shaShort)}</span></div>
+    <div class="gen-review-row"><span class="k">review v1</span><span class="v">${r.exists ? `${esc(r.reviewer || 'reviewer?')} · ${r.verdicts} verdicts` : 'missing'}</span></div>
+    <div class="gen-review-row"><span class="k">review v2</span><span class="v">${r2.exists ? `${esc(r2.reviewer || 'reviewer?')} · ${r2.verdicts} verdicts` : 'missing'}</span></div>
+    <div class="gen-review-row"><span class="k">train file</span><span class="v">${state.train_pairs} pairs · ${state.train_bytes} bytes</span></div>
+    <div class="gen-review-row"><span class="k">progress ledger briefs</span><span class="v">${ledgerEntries}</span></div>
+    <div class="gen-review-row"><span class="k">last dirty update</span><span class="v">${esc(state.dirty_mtime || '—')}</span></div>`;
+}
+
+async function refreshGenerationState(forceLog) {
+  const expert = document.getElementById('gen-expert')?.value || '';
+  try {
+    const params = new URLSearchParams();
+    if (expert) params.set('expert', expert);
+    params.set('log', '1');
+    params.set('log_limit', '400');
+    const res = await fetch(API + '/api/generation/status?' + params.toString());
+    const data = await res.json();
+    if (!res.ok || data.error) throw new Error(data.error || ('HTTP ' + res.status));
+    renderGenerationStatus(data.job || null);
+    renderGenerationReviewState(data.review_state || null);
+    renderGenerationLog(data.job || null, !!forceLog);
+    const note = document.getElementById('gen-action-note');
+    if (note) note.textContent = data.job && data.job.status === 'running' ? 'Generation running (managed by dashboard).' : '';
+  } catch (e) {
+    const el = document.getElementById('gen-status');
+    if (el) el.innerHTML = `<div class="gen-error">Status unavailable: ${esc(e.message)}</div>`;
+  }
+}
+
+function renderGenerationLog(job, force) {
+  const el = document.getElementById('gen-log');
+  const meta = document.getElementById('gen-log-meta');
+  if (!el) return;
+  if (!job) {
+    if (force || el.textContent === '') el.textContent = 'No generation output yet.';
+    if (meta) meta.textContent = '';
+    genLastJobId = null;
+    return;
+  }
+  if (job.id !== genLastJobId) {
+    genLastJobId = job.id;
+    el.textContent = '';
+  }
+  const lines = job.log || [];
+  if (force) {
+    el.textContent = lines.join('\n') || 'No output yet.';
+  } else if (lines.length) {
+    // status endpoint returns tail; replace for simplicity/robustness
+    const atBottom = (el.scrollTop + el.clientHeight) >= (el.scrollHeight - 30);
+    el.textContent = lines.join('\n');
+    if (atBottom) el.scrollTop = el.scrollHeight;
+  }
+  if (meta) meta.textContent = `${lines.length} shown / ${job.log_size || lines.length} lines`;
+}
+
+async function startGeneration() {
+  const expert = document.getElementById('gen-expert')?.value || '';
+  const briefs = getSelectedBriefs();
+  const err = document.getElementById('gen-error');
+  if (err) { err.style.display = 'none'; err.textContent = ''; }
+  if (!expert) { showGenError('Select an expert.'); return; }
+  if (!briefs.length) { showGenError('Select at least one brief.'); return; }
+  const transport = document.getElementById('gen-transport')?.value || 'opencode';
+  const body = {
+    expert,
+    briefs,
+    model: (document.getElementById('gen-model')?.value || '').trim() || undefined,
+    transport,
+    base_url: (document.getElementById('gen-base-url')?.value || '').trim() || undefined,
+    target_pairs: (document.getElementById('gen-target-pairs')?.value || '').trim() || undefined,
+    max_workers: (document.getElementById('gen-max-workers')?.value || '').trim() || '1',
+    fresh_progress: !!document.getElementById('gen-fresh-progress')?.checked,
+  };
+  // Sequential by default for multi-brief queue.
+  if (briefs.length > 1 && !body.max_workers) body.max_workers = '1';
+  setGenBusy(true);
+  try {
+    const res = await fetch(API + '/api/generation/start', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+    const data = await res.json();
+    if (!res.ok || data.error) throw new Error(data.error || ('HTTP ' + res.status));
+    showToast('Generation started', 'success');
+    await refreshGenerationState(true);
+    startGenPolling();
+  } catch (e) {
+    showGenError(e.message);
+    setGenBusy(false);
+  }
+}
+
+async function stopGeneration() {
+  try {
+    const res = await fetch(API + '/api/generation/stop', {method:'POST', headers:{'Content-Type':'application/json'}, body: '{}'});
+    const data = await res.json();
+    if (!res.ok || data.error) throw new Error(data.error || ('HTTP ' + res.status));
+    showToast('Stop requested', 'info');
+    await refreshGenerationState(true);
+  } catch (e) {
+    showGenError(e.message);
+  }
+}
+
+function showGenError(msg) {
+  const err = document.getElementById('gen-error');
+  if (err) { err.style.display = ''; err.textContent = msg; }
+  showToast(msg, 'error');
+}
+
+async function runPrepData() {
+  const expert = document.getElementById('gen-expert')?.value || '';
+  if (!expert) return showGenError('Select an expert.');
+  if (!window.confirm('Clean/dedupe ' + expert + '/dirty-data.txt in place? Existing review verdicts will be invalidated if the bytes change.')) return;
+  const note = document.getElementById('gen-review-note');
+  if (note) note.textContent = 'Running prep_data.py…';
+  try {
+    const res = await fetch(API + '/api/generation/prep', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({expert})});
+    const data = await res.json();
+    if (!res.ok || data.error) throw new Error(data.error || ('HTTP ' + res.status));
+    if (note) note.textContent = (data.output || '').trim().slice(-1000) || 'Prep completed.';
+    renderGenerationReviewState(data.review_state || null);
+    showToast('Prep completed', data.ok ? 'success' : 'error');
+  } catch (e) {
+    if (note) note.textContent = 'Prep failed: ' + e.message;
+    showGenError(e.message);
+  }
+}
+
+async function runMergeData() {
+  const expert = document.getElementById('gen-expert')?.value || '';
+  if (!expert) return showGenError('Select an expert.');
+  const requireV2 = !!document.getElementById('gen-merge-v2')?.checked;
+  if (!window.confirm('Merge reviewed blocks into ' + expert + '/' + expert + '_train.txt? Only blocks accepted in the current review are appended.')) return;
+  const note = document.getElementById('gen-review-note');
+  if (note) note.textContent = 'Running merge_dirty_data.py…';
+  try {
+    const res = await fetch(API + '/api/generation/merge', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({expert, require_v2: requireV2})});
+    const data = await res.json();
+    if (!res.ok || data.error) throw new Error((data.error || ('HTTP ' + res.status)) + (data.output ? '\n' + data.output : ''));
+    if (note) note.textContent = (data.output || '').trim().slice(-1000) || 'Merge completed.';
+    renderGenerationReviewState(data.review_state || null);
+    showToast('Merge completed', data.ok ? 'success' : 'error');
+  } catch (e) {
+    if (note) note.textContent = 'Merge failed: ' + e.message;
+    showGenError(e.message);
+  }
+}
+
+function startGenPolling() {
+  stopGenPolling();
+  genPollTimer = setInterval(() => {
+    if (currentPage === 'generation') refreshGenerationState(false);
+  }, 2000);
+}
+function stopGenPolling() {
+  if (genPollTimer) { clearInterval(genPollTimer); genPollTimer = null; }
+}
+
 
 function closeMobileMenu() {
   setMobileMenuOpen(false);
@@ -2932,6 +3382,7 @@ function openDetail(name) {
   // feat 10: avoid redundant rebuilds from hashchange / clicking the same card
   const detailEl = document.getElementById('detail-page');
   if (currentDetailExpert === name && detailEl.classList.contains('active')) return;
+  showPage('experts');
 
   // feat 12 note: reset the test session when switching experts
   if (currentDetailExpert !== name && testSession.length) {
@@ -3147,7 +3598,7 @@ function openDetail(name) {
     </div>`;
 
   document.getElementById('detail-page').classList.add('active');
-  document.querySelector('.main').classList.add('hidden');
+  document.getElementById('page-experts').classList.add('hidden');
   document.getElementById('summary').style.display = '';
   currentDetailExpert = name;
   currentChartWindow = 'all';
@@ -3220,7 +3671,7 @@ function openDetail(name) {
 function closeDetail() {
   if(detailResizeObserver){detailResizeObserver.disconnect(); detailResizeObserver=null;}
   document.getElementById('detail-page').classList.remove('active');
-  document.querySelector('.main').classList.remove('hidden');
+  document.getElementById('page-experts').classList.remove('hidden');
   document.getElementById('summary').style.display = '';
   const wasExpert = currentDetailExpert;
   currentDetailExpert = null;

@@ -18,6 +18,11 @@
 
 ## Spawning note (required)
 - Anyone spawning subagents must tell them clearly: "You are not the main agent."
+- Immediately tell the user a separate OpenCode session's ID/link, title, model, and log path so they can inspect it directly.
+
+## Operational notes
+- For Qwen data runs the user asked to run directly, launch them as background commands rather than blocking the main conversation; run one Qwen model instance at a time and check for existing generator/review/OpenCode `dirty-data` runs first (`pgrep -af ...`; the Qwen server rejects multiple loads). See `skills/data-pipeline-operations.md`.
+- Subagents and delegated code-work sessions must not commit, push, or close issues unless explicitly told; the main agent reviews and handles that.
 
 ## Quality checks
 - When applicable (not constantly), look for mistakes from other agents/sessions and flag them.
@@ -27,3 +32,5 @@
 - Do not act as a pure director who never touches code/files.
 - Do not do large tasks solo when parallel delegation is practical.
 - Do not spawn subagents without telling them they are not the main agent.
+- Do not omit the ID/link/title/model/log path when reporting a separate OpenCode session.
+- Do not overlap Qwen runs or leave long Qwen generation/review jobs in the foreground when backgrounding was requested.

@@ -25,6 +25,8 @@
 - Refer to the ensemble as the **existing experts**; its membership can change.
 - Communicate briefly and directly. When a path forward is unclear, explain
   viable options rather than stopping at an obstacle.
+- Whenever spawning a separate OpenCode session, immediately tell the user its
+  session ID/link, title, model, and log path so they can inspect it directly.
 - Keep reports short and avoid overwhelming output. If a report would exceed
   about 15 lines, end it with a concise summary.
 - Always end replies with a brief, relevant follow-up question, even when the
@@ -41,6 +43,16 @@
 - `training_server.py` and `training_ui/` — training dashboard (port 9091).
 - `data/experts.json` — expert registry; `data/experts/<name>/` — expert
   checkpoint, candidate/training/test data, logs, and briefs.
+- `generate_dirty_data.py`, `review_dirty_data.py`, `merge_dirty_data.py` —
+  candidate generation, SHA-bound review, and reviewed-block merge; see
+  `docs/data-pipeline.md` and `skills/data-pipeline-operations.md`.
+- `battery_watch.py`, `resource_watch.py` — Termux battery and resource
+  monitors; see `docs/battery-watch.md` and `skills/termux-monitoring.md`.
+- `docs/data-pipeline.md`, `docs/new-data-priority.md`, `docs/battery-watch.md`
+  — pipeline, recent-data sampling, and monitor documentation.
+- Tests: `test_generate_dirty_data.py`, `test_review_dirty_data.py`,
+  `test_battery_watch.py`, `test_resource_watch.py`,
+  `training/test_generation_dashboard.py`.
 - Expert checkpoints may have been grown beyond defaults. Inspect the actual
   checkpoint/config before assuming dimensions or sequence length.
 
@@ -68,7 +80,11 @@ per-block verdicts. If a second review is requested, use an independent
 Training briefs are instructions, not training data. Put each in
 `data/experts/<name>/training_briefs/` and follow
 `data/experts/BRIEF_WRITING_STANDARDS.md`. Briefs do not bypass the candidate
-pipeline.
+pipeline. Before using any new or materially revised brief to generate
+candidates, an agent must review it for expert fit, scope, counts, format,
+safety/factual constraints, and conflicts with `BRIEF_WRITING_STANDARDS.md`;
+fix confirmed issues and recheck before generation. Brief review is separate
+from candidate-data review; never generate from an unreviewed brief.
 
 ### Context-only training examples
 
@@ -92,6 +108,29 @@ pipeline.
   use the dashboard test chat/suite or the appropriate model-check script.
 - Do not recreate the deleted overnight/master/chain watcher scripts; the
   dashboard is the supported training interface.
+
+## Operational notes
+
+- Run one Qwen model instance at a time. Before starting generation or review,
+  check for an existing `generate_dirty_data.py`, `review_dirty_data.py`, or
+  OpenCode `dirty-data` run (`pgrep -af ...`); the Qwen server rejects
+  multiple model loads. For Qwen use `--max-workers 1`; model ids containing
+  `qwen` get auto-caps, and rerunning the same command resumes from the
+  progress ledger (`dirty-data.progress.json`) unless `--fresh-progress` is
+  used.
+- Start long generation/review runs in the background (dashboard or background
+  shell) so they do not block the main conversation. Check exit status: `0`
+  complete, `1` incomplete/failed/interrupted, `2` configuration error; do not
+  review or merge an incomplete run as if it succeeded.
+- Reviews are bound to the exact current `dirty-data.txt` SHA-256. Merge only
+  blocks accepted by every required review (primary, plus v2 when requested);
+  never bypass the review or brief-review gate.
+- `resource_watch.py` sends `termux-notification` alerts on new warning or
+  critical resource states before Termux crashes; `battery_watch.py` logs
+  battery drain. See `skills/termux-monitoring.md`.
+- Start servers with the `joe-st` helper when defined in the shell (source
+  `~/.joe_aliases.sh` in non-interactive shells); it starts missing chat
+  (port 9090) and training dashboard (port 9091) servers.
 
 ## Skills
 
@@ -117,8 +156,9 @@ pipeline.
   credentials.
 - When fixing a GitHub issue, close it after the fix is verified and pushed,
   with a brief reference to the commit.
-- Subagents must not commit, push, or close/mark issues complete unless
-  explicitly told to; the main agent reviews and handles that.
+- Subagents and delegated code-work sessions must not commit, push, or
+  close/mark issues complete unless explicitly told to; the main agent reviews
+  and handles that.
 - This whole-repository default includes existing working-tree changes unless
   the user limits the requested scope. Preserve and inspect changes before
   staging; do not discard them.

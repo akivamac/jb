@@ -13544,3 +13544,396 @@ AttributeError: 'array' object has no attribute 'copy'
 # 
 # Joe: A heap is the most common implementation 
 # [2026-09-25 09:34:42] FINISH at step 4000
+# [2026-12-16 17:47:37] RESUME: training/train_expert.py --backend numpy --name coding --steps 500 --save 50 --lr 0.0003 --batch 8 --seq_len 128 --resume --push 0 --log 3 --sample 3
+# [2026-12-16 17:47:37] CONVERSATIONS: 3740 blocks, window=4
+# [2026-12-16 17:47:37] RECENT: recent-tail priority: last 100/3740 blocks, prob=0.5, 12/397 groups, steps=all
+3,8.1342,1.00e-04,0.04,1797461326.3344011
+# [2026-12-16 17:48:46] SAMPLER step 3: recent-tail 13/24 draws (54.2%), distinct blocks 183/3740, max block repeats 2
+# [2026-12-16 17:48:46] SAMPLE step 3:
+# 
+# User: when would i use filter
+6,6.4555,1.00e-04,0.04,1797461398.4352381
+# [2026-12-16 17:49:58] SAMPLER step 6: recent-tail 24/48 draws (50.0%), distinct blocks 317/3740, max block repeats 4
+# [2026-12-16 17:49:58] SAMPLE step 6:
+# 
+# User: when would i use a custom step
+9,4.5925,1.00e-04,0.04,1797461471.4597356
+# [2026-12-16 17:51:11] SAMPLER step 9: recent-tail 38/72 draws (52.8%), distinct blocks 397/3740, max block repeats 5
+# [2026-12-16 17:51:12] SAMPLE step 9:
+# 
+# User: when should i use sorted over sort
+# Joe: When you need the original list unchanged, or when you
+12,3.8603,1.00e-04,0.04,1797461545.5727522
+# [2026-12-16 17:52:25] SAMPLER step 12: recent-tail 52/96 draws (54.2%), distinct blocks 487/3740, max block repeats 7
+# [2026-12-16 17:52:26] SAMPLE step 12:
+# 
+# User: when would i use a I decorator special overhead. Or INses and I/OT, II
+15,3.3804,1.00e-04,0.04,1797461620.3217728
+# [2026-12-16 17:53:40] SAMPLER step 15: recent-tail 62/120 draws (51.7%), distinct blocks 591/3740, max block repeats 8
+# [2026-12-16 17:53:40] SAMPLE step 15:
+# 
+# User: why does an lambing float
+# Joe: An advant only no to be handle ` (involv000
+18,3.3475,1.00e-04,0.04,1797461700.7355576
+# [2026-12-16 17:55:00] SAMPLER step 18: recent-tail 77/144 draws (53.5%), distinct blocks 669/3740, max block repeats 10
+# [2026-12-16 17:55:01] SAMPLE step 18:
+# 
+# User: what do i do python a dictionary value are repadding every items on the full index 
+21,3.2126,1.00e-04,0.04,1797461784.7721336
+# [2026-12-16 17:56:24] SAMPLER step 21: recent-tail 90/168 draws (53.6%), distinct blocks 750/3740, max block repeats 10
+# [2026-12-16 17:56:25] SAMPLE step 21:
+# 
+# User: when is a mock's side_effect is a single mutable parameter cannot should I use a deque 
+24,3.2977,1.00e-04,0.04,1797461869.1562927
+# [2026-12-16 17:57:49] SAMPLER step 24: recent-tail 106/192 draws (55.2%), distinct blocks 801/3740, max block repeats 12
+# [2026-12-16 17:57:49] SAMPLE step 24:
+# 
+# User: how do i avoid a deque documentUser: write test complexity in search timing
+# Joe: Build a
+27,2.9948,1.00e-04,0.04,1797461953.9952414
+# [2026-12-16 17:59:13] SAMPLER step 27: recent-tail 118/216 draws (54.6%), distinct blocks 892/3740, max block repeats 14
+# [2026-12-16 17:59:14] SAMPLE step 27:
+# 
+# User: when is a bottom-up.a Ctop: searches in Python. Checks in __ ensures the data
+30,2.6999,1.00e-04,0.04,1797462038.7428992
+# [2026-12-16 18:00:38] SAMPLER step 30: recent-tail 132/240 draws (55.0%), distinct blocks 950/3740, max block repeats 15
+# [2026-12-16 18:00:39] SAMPLE step 30:
+# 
+# User: when would a loop be a  and break a string
+# Joe: Use the range. for valid partifiing 
+33,2.8263,1.00e-04,0.04,1797462124.420633
+# [2026-12-16 18:02:04] SAMPLER step 33: recent-tail 147/264 draws (55.7%), distinct blocks 1038/3740, max block repeats 16
+# [2026-12-16 18:02:05] SAMPLE step 33:
+# 
+# User: how do i empty i undi a string
+# Joe: Look for loop at the earty
+# Joe: Use N
+36,2.5135,1.00e-04,0.03,1797462214.600788
+# [2026-12-16 18:03:34] SAMPLER step 36: recent-tail 158/288 draws (54.9%), distinct blocks 1133/3740, max block repeats 17
+# [2026-12-16 18:03:35] SAMPLE step 36:
+# 
+# User: what is the difference between a min-heap and a sorted array for getting the minimum
+# Joe:
+39,2.5812,1.00e-04,0.03,1797462308.82729
+# [2026-12-16 18:05:08] SAMPLER step 39: recent-tail 174/312 draws (55.8%), distinct blocks 1171/3740, max block repeats 20
+# [2026-12-16 18:05:10] SAMPLE step 39:
+# 
+# User: when would i use a set for counting
+# Joe: When you only need for looploop and s results
+# Joe:
+42,2.1307,1.00e-04,0.03,1797462417.1375785
+# [2026-12-16 18:06:57] SAMPLER step 42: recent-tail 184/336 draws (54.8%), distinct blocks 1274/3740, max block repeats 21
+# [2026-12-16 18:06:58] SAMPLE step 42:
+# 
+# User: when would a set relate of the memory region.
+# User: How the name to a minimum
+# Joe: A 
+45,2.3540,1.00e-04,0.02,1797462561.027969
+# [2026-12-16 18:09:21] SAMPLER step 45: recent-tail 196/360 draws (54.4%), distinct blocks 1315/3740, max block repeats 26
+# [2026-12-16 18:09:22] SAMPLE step 45:
+# 
+# User: how do i debug a for get -form value, but if the class dexing by taking without 
+48,2.2561,1.00e-04,0.02,1797462720.2265625
+# [2026-12-16 18:12:00] SAMPLER step 48: recent-tail 207/384 draws (53.9%), distinct blocks 1372/3740, max block repeats 26
+# [2026-12-16 18:12:02] SAMPLE step 48:
+# 
+# User: when would binary linked list where random access is expensive. It also has slightly less function
+51,2.1496,1.00e-04,0.02,1797462896.1692507
+# [2026-12-16 18:14:56] SAMPLER step 51: recent-tail 220/408 draws (53.9%), distinct blocks 1405/3740, max block repeats 29
+# [2026-12-16 18:14:57] SAMPLE step 51:
+# 
+# User: how do i merge need
+# Joe: Fatter gets something or support built-1) and extra plus bucket
+54,2.1225,1.00e-04,0.02,1797463052.7056756
+# [2026-12-16 18:17:32] SAMPLER step 54: recent-tail 234/432 draws (54.2%), distinct blocks 1450/3740, max block repeats 29
+# [2026-12-16 18:17:34] SAMPLE step 54:
+# 
+# User: what is the prefix sum for correct once of a sum
+# Joe: Read the paramses something you 
+57,1.8839,1.00e-04,0.02,1797463228.3225954
+# [2026-12-16 18:20:28] SAMPLER step 57: recent-tail 247/456 draws (54.2%), distinct blocks 1497/3740, max block repeats 29
+# [2026-12-16 18:20:30] SAMPLE step 57:
+# 
+# User: when is bottom-up merge sort better
+# Joe: When you want to avoid retry to missing diraises 
+60,2.1016,1.00e-04,0.02,1797463377.6458287
+# [2026-12-16 18:22:57] SAMPLER step 60: recent-tail 258/480 draws (53.8%), distinct blocks 1573/3740, max block repeats 30
+# [2026-12-16 18:22:59] SAMPLE step 60:
+# 
+# User: when should early rege between break and return handle whether
+# Joe: Dons the if case ses them.
+63,2.2896,1.00e-04,0.02,1797463533.6194963
+# [2026-12-16 18:25:33] SAMPLER step 63: recent-tail 268/504 draws (53.2%), distinct blocks 1695/3740, max block repeats 31
+# [2026-12-16 18:25:34] SAMPLE step 63:
+# 
+# User: what does the return variable was 3 not parameter from the call instwhile shared
+# Joe: When the logic is
+66,1.9895,1.00e-04,0.02,1797463715.6176198
+# [2026-12-16 18:28:35] SAMPLER step 66: recent-tail 283/528 draws (53.6%), distinct blocks 1722/3740, max block repeats 33
+# [2026-12-16 18:28:36] SAMPLE step 66:
+# 
+# User: how do i find a key with range(sum
+69,2.0537,1.00e-04,0.02,1797463884.5027435
+# [2026-12-16 18:31:24] SAMPLER step 69: recent-tail 295/552 draws (53.4%), distinct blocks 1768/3740, max block repeats 34
+# [2026-12-16 18:31:26] SAMPLE step 69:
+# 
+# User: how do i know a commit
+# Joe: If bua readable with ' moves work-input, tests then 
+72,1.6008,1.00e-04,0.02,1797464041.7618089
+# [2026-12-16 18:34:01] SAMPLER step 72: recent-tail 305/576 draws (53.0%), distinct blocks 1844/3740, max block repeats 35
+# [2026-12-16 18:34:03] SAMPLE step 72:
+# 
+# User: how do i keep a nested if or to a se scould the primary stop earlier proble
+75,1.6638,1.00e-04,0.02,1797464200.7325904
+# [2026-12-16 18:36:40] SAMPLER step 75: recent-tail 315/600 draws (52.5%), distinct blocks 1883/3740, max block repeats 36
+# [2026-12-16 18:36:42] SAMPLE step 75:
+# 
+# User: what is a NOT NULLIFUT values. It is one of the simplest and most 
+78,1.7330,1.00e-04,0.02,1797464355.2899191
+# [2026-12-16 18:39:15] SAMPLER step 78: recent-tail 326/624 draws (52.2%), distinct blocks 1921/3740, max block repeats 37
+# [2026-12-16 18:39:16] SAMPLE step 78:
+# 
+# User: can a function do both
+# Joe: It can, but mixing styles confuses which data to executing
+81,1.9293,1.00e-04,0.02,1797464477.247384
+# [2026-12-16 18:41:17] SAMPLER step 81: recent-tail 339/648 draws (52.3%), distinct blocks 1975/3740, max block repeats 39
+# [2026-12-16 18:41:18] SAMPLE step 81:
+# 
+# User: how do i return a class one. Set
+# import
+# Joe: Menes purposits all a node only the
+84,2.2812,1.00e-04,0.03,1797464596.957798
+# [2026-12-16 18:43:16] SAMPLER step 84: recent-tail 350/672 draws (52.1%), distinct blocks 2022/3740, max block repeats 41
+# [2026-12-16 18:43:18] SAMPLE step 84:
+# 
+# User: when should i a shi mobetween a class tracebackaries
+# Joe: Asserthenment. return all a sh
+87,1.7580,1.00e-04,0.02,1797464720.7087111
+# [2026-12-16 18:45:20] SAMPLER step 87: recent-tail 358/696 draws (51.4%), distinct blocks 2082/3740, max block repeats 41
+# [2026-12-16 18:45:21] SAMPLE step 87:
+# 
+# User: how do i keep add things in place
+# Joe: For container are downtree, scatterally gucise. Check
+# [2026-12-16 18:46:04] SAMPLER FINAL: recent-tail 363/704 draws (51.6%), distinct blocks 2094/3740, max block repeats 41
+# [2026-12-16 18:46:04] FINISH at step 89
+Tokenizer loaded (vocab 2000)
+Training text: 1,673,657 characters from /data/data/com.termux/files/home/github-projects/jb/data/experts/coding/coding_train.txt
+Encoded: 796,787 tokens
+Resumed expert 'coding' from /data/data/com.termux/files/home/github-projects/jb/data/experts/coding/coding.npz (Adam step 188866)
+Expert 'coding': 3,935,696 params | 4 layers | dim 256
+Training for 500 steps | lr=0.0001 | seq=1024 | batch=8
+
+  [context-only] prev: tokens are context; loss is applied only to train:
+  [conversations] 4775 blocks in 559 window groups (window=4)
+  [recent-tail priority: last 100/4775 blocks, prob=0.5, 17/559 groups, steps=all]
+# [2026-12-17 07:32:13] RESUME: training/train_expert.py --backend numpy --name coding --steps 500 --save 50 --lr 0.0003 --batch 8 --seq_len 128 --resume --push 0 --log 3 --sample 3
+# [2026-12-17 07:32:13] CONVERSATIONS: 4775 blocks, window=4
+# [2026-12-17 07:32:13] RECENT: recent-tail priority: last 100/4775 blocks, prob=0.5, 17/559 groups, steps=all
+  step     3/500 | loss 2.9364 | lr 1.00e-04 | 0.04 steps/s
+  sampler: recent-tail 12/24 draws (50.0%), distinct blocks 153/4775, max block repeats 2
+3,2.9364,1.00e-04,0.04,1797510804.6469486
+# [2026-12-17 07:33:24] SAMPLER step 3: recent-tail 12/24 draws (50.0%), distinct blocks 153/4775, max block repeats 2
+Sample at step 3:
+    User: "what does it arrang run's be passing redirecting and can oper, often longage's structure as"
+    Joe: ""
+# [2026-12-17 07:33:25] SAMPLE step 3:
+# 
+# User: what does it arrang run's be passing redirecting and can oper, often longage's structure as 
+  step     6/500 | loss 2.9898 | lr 1.00e-04 | 0.04 steps/s
+  sampler: recent-tail 27/48 draws (56.2%), distinct blocks 233/4775, max block repeats 3
+6,2.9898,1.00e-04,0.04,1797510878.29315
+# [2026-12-17 07:34:38] SAMPLER step 6: recent-tail 27/48 draws (56.2%), distinct blocks 233/4775, max block repeats 3
+Sample at step 6:
+    User: "how do i do container and an object?"
+    Joe: "Use relationat each output backmove when you need"
+# [2026-12-17 07:34:38] SAMPLE step 6:
+# 
+# User: how do i do container and an object?
+# Joe: Use relationat each output backmove when you need 
+  step     9/500 | loss 3.0047 | lr 1.00e-04 | 0.04 steps/s
+  sampler: recent-tail 39/72 draws (54.2%), distinct blocks 345/4775, max block repeats 5
+9,3.0047,1.00e-04,0.04,1797510953.9879348
+# [2026-12-17 07:35:53] SAMPLER step 9: recent-tail 39/72 draws (54.2%), distinct blocks 345/4775, max block repeats 5
+Sample at step 9:
+    User: "when is a heap is and simpler. In group specifies the index, while you a direction name"
+    Joe: ""
+# [2026-12-17 07:35:54] SAMPLE step 9:
+# 
+# User: when is a heap is and simpler. In group specifies the index, while you a direction name 
+  step    12/500 | loss 2.2678 | lr 1.00e-04 | 0.04 steps/s
+  sampler: recent-tail 46/96 draws (47.9%), distinct blocks 474/4775, max block repeats 6
+12,2.2678,1.00e-04,0.04,1797511035.08199
+# [2026-12-17 07:37:15] SAMPLER step 12: recent-tail 46/96 draws (47.9%), distinct blocks 474/4775, max block repeats 6
+Sample at step 12:
+    User: "how is my mosets changes a circular structure because every item effects"
+    Joe: "Same, which every"
+# [2026-12-17 07:37:16] SAMPLE step 12:
+# 
+# User: how is my mosets changes a circular structure because every item effects
+# Joe: Same, which every
+  step    15/500 | loss 2.7994 | lr 1.00e-04 | 0.03 steps/s
+  sampler: recent-tail 61/120 draws (50.8%), distinct blocks 558/4775, max block repeats 8
+15,2.7994,1.00e-04,0.03,1797511135.8590145
+# [2026-12-17 07:38:55] SAMPLER step 15: recent-tail 61/120 draws (50.8%), distinct blocks 558/4775, max block repeats 8
+Sample at step 15:
+    User: "what is a Promise in it worsturSY parse, sets on the order. ST off,"
+    Joe: ""
+# [2026-12-17 07:38:56] SAMPLE step 15:
+# 
+# User: what is a Promise in it worsturSY parse, sets on the order. ST off, 
+  step    18/500 | loss 2.6701 | lr 1.00e-04 | 0.04 steps/s
+  sampler: recent-tail 71/144 draws (49.3%), distinct blocks 667/4775, max block repeats 8
+18,2.6701,1.00e-04,0.04,1797511219.5740962
+# [2026-12-17 07:40:19] SAMPLER step 18: recent-tail 71/144 draws (49.3%), distinct blocks 667/4775, max block repeats 8
+Sample at step 18:
+    User: "what does a se do list is no-proggering passed that claimal function, with `A example"
+    Joe: ""
+# [2026-12-17 07:40:20] SAMPLE step 18:
+# 
+# User: what does a se do list is no-proggering passed that claimal function, with `A example
+  step    21/500 | loss 2.7560 | lr 1.00e-04 | 0.03 steps/s
+  sampler: recent-tail 88/168 draws (52.4%), distinct blocks 700/4775, max block repeats 11
+21,2.7560,1.00e-04,0.03,1797511313.7991295
+# [2026-12-17 07:41:53] SAMPLER step 21: recent-tail 88/168 draws (52.4%), distinct blocks 700/4775, max block repeats 11
+Sample at step 21:
+    User: "what is the difference between a loop and a comprehension for filtering the there is multiple"
+    Joe: ""
+# [2026-12-17 07:41:54] SAMPLE step 21:
+# 
+# User: what is the difference between a loop and a comprehension for filtering the there is multiple 
+  step    24/500 | loss 2.4057 | lr 1.00e-04 | 0.04 steps/s
+  sampler: recent-tail 101/192 draws (52.6%), distinct blocks 790/4775, max block repeats 12
+24,2.4057,1.00e-04,0.04,1797511395.411452
+# [2026-12-17 07:43:15] SAMPLER step 24: recent-tail 101/192 draws (52.6%), distinct blocks 790/4775, max block repeats 12
+Sample at step 24:
+    User: "can I implement a priority queue"
+    Joe: "Yes, with a"
+# [2026-12-17 07:43:16] SAMPLE step 24:
+# 
+# User: can I implement a priority queue
+# Joe: Use heapq for a heap
+# Joe: Yes, with a
+  step    27/500 | loss 2.5201 | lr 1.00e-04 | 0.04 steps/s
+  sampler: recent-tail 115/216 draws (53.2%), distinct blocks 856/4775, max block repeats 12
+27,2.5201,1.00e-04,0.04,1797511477.13717
+# [2026-12-17 07:44:37] SAMPLER step 27: recent-tail 115/216 draws (53.2%), distinct blocks 856/4775, max block repeats 12
+Sample at step 27:
+    User: "how do i combine a given first function in o"
+    Joe: "Store cach a large collection where"
+# [2026-12-17 07:44:37] SAMPLE step 27:
+# 
+# User: how do i combine a given first function in o
+# Joe: Store cach a large collection where
+  step    30/500 | loss 2.3312 | lr 1.00e-04 | 0.03 steps/s
+  sampler: recent-tail 126/240 draws (52.5%), distinct blocks 960/4775, max block repeats 14
+30,2.3312,1.00e-04,0.03,1797511594.3740582
+# [2026-12-17 07:46:34] SAMPLER step 30: recent-tail 126/240 draws (52.5%), distinct blocks 960/4775, max block repeats 14
+Sample at step 30:
+    User: "how do i find a sorted array for the next element, so a fixed collection to the next"
+    Joe: ""
+# [2026-12-17 07:46:36] SAMPLE step 30:
+# 
+# User: how do i find a sorted array for the next element, so a fixed collection to the next
+  step    33/500 | loss 2.4903 | lr 1.00e-04 | 0.03 steps/s
+  sampler: recent-tail 135/264 draws (51.1%), distinct blocks 1070/4775, max block repeats 14
+33,2.4903,1.00e-04,0.03,1797511694.650119
+# [2026-12-17 07:48:14] SAMPLER step 33: recent-tail 135/264 draws (51.1%), distinct blocks 1070/4775, max block repeats 14
+Sample at step 33:
+    User: "when should I write a module?"
+    Joe: "En000 bug is a module current-row in liding"
+# [2026-12-17 07:48:15] SAMPLE step 33:
+# 
+# User: when should I write a module?
+# Joe: En000 bug is a module current-row in liding 
+  step    36/500 | loss 2.4904 | lr 1.00e-04 | 0.03 steps/s
+  sampler: recent-tail 150/288 draws (52.1%), distinct blocks 1119/4775, max block repeats 14
+36,2.4904,1.00e-04,0.03,1797511782.0855477
+# [2026-12-17 07:49:42] SAMPLER step 36: recent-tail 150/288 draws (52.1%), distinct blocks 1119/4775, max block repeats 14
+Sample at step 36:
+    User: "what goes wrong when actually the tag"a top is skip."
+    Joe: ""
+# [2026-12-17 07:49:42] SAMPLE step 36:
+# 
+# User: what goes wrong when actually the tag"a top is skip.
+  step    39/500 | loss 2.2220 | lr 1.00e-04 | 0.03 steps/s
+  sampler: recent-tail 159/312 draws (51.0%), distinct blocks 1219/4775, max block repeats 15
+39,2.2220,1.00e-04,0.03,1797511867.9672244
+# [2026-12-17 07:51:07] SAMPLER step 39: recent-tail 159/312 draws (51.0%), distinct blocks 1219/4775, max block repeats 15
+Sample at step 39:
+    User: "how do i need anything a quantifier word is a layout full environment each itect"
+    Joe: ""
+# [2026-12-17 07:51:08] SAMPLE step 39:
+# 
+# User: how do i need anything a quantifier word is a layout full environment each itect
+  step    42/500 | loss 2.3685 | lr 1.00e-04 | 0.03 steps/s
+  sampler: recent-tail 174/336 draws (51.8%), distinct blocks 1280/4775, max block repeats 16
+42,2.3685,1.00e-04,0.03,1797511955.833633
+# [2026-12-17 07:52:35] SAMPLER step 42: recent-tail 174/336 draws (51.8%), distinct blocks 1280/4775, max block repeats 16
+Sample at step 42:
+    User: "how do i find a queue at each list"
+    Joe: "del is poor for a queue because popping"
+# [2026-12-17 07:52:36] SAMPLE step 42:
+# 
+# User: how do i find a queue at each list
+# Joe: del is poor for a queue because popping
+  step    45/500 | loss 2.2613 | lr 1.00e-04 | 0.03 steps/s
+  sampler: recent-tail 189/360 draws (52.5%), distinct blocks 1342/4775, max block repeats 17
+45,2.2613,1.00e-04,0.03,1797512043.8317244
+# [2026-12-17 07:54:03] SAMPLER step 45: recent-tail 189/360 draws (52.5%), distinct blocks 1342/4775, max block repeats 17
+Sample at step 45:
+    User: "how do i make a posit"
+    Joe: ""
+# [2026-12-17 07:54:04] SAMPLE step 45:
+# 
+# User: what happens when binary search gets an empty list for anything.
+# User: how do i make a posit
+  step    48/500 | loss 2.1769 | lr 1.00e-04 | 0.03 steps/s
+  sampler: recent-tail 202/384 draws (52.6%), distinct blocks 1381/4775, max block repeats 17
+48,2.1769,1.00e-04,0.03,1797512149.1340652
+# [2026-12-17 07:55:49] SAMPLER step 48: recent-tail 202/384 draws (52.6%), distinct blocks 1381/4775, max block repeats 17
+Sample at step 48:
+    User: "what about this problem. The smallest model that is always passed together, also wast row before rede"
+    Joe: ""
+# [2026-12-17 07:55:51] SAMPLE step 48:
+# 
+# User: what about this problem. The smallest model that is always passed together, also wast row before rede
+Model saved to /data/data/com.termux/files/home/github-projects/jb/data/experts/coding/coding.npz
+  step    51/500 | loss 2.3914 | lr 1.00e-04 | 0.03 steps/s
+  sampler: recent-tail 217/408 draws (53.2%), distinct blocks 1456/4775, max block repeats 18
+51,2.3914,1.00e-04,0.03,1797512255.728317
+# [2026-12-17 07:57:35] SAMPLER step 51: recent-tail 217/408 draws (53.2%), distinct blocks 1456/4775, max block repeats 18
+Sample at step 51:
+    User: "when is a heap better than a pre-existing function to run"
+    Joe: "The fix of size interpreter"
+# [2026-12-17 07:57:36] SAMPLE step 51:
+# 
+# User: when is a heap better than a pre-existing function to run
+# Joe: The fix of size interpreter 
+  step    54/500 | loss 2.2500 | lr 1.00e-04 | 0.03 steps/s
+  sampler: recent-tail 231/432 draws (53.5%), distinct blocks 1509/4775, max block repeats 20
+54,2.2500,1.00e-04,0.03,1797512344.2090242
+# [2026-12-17 07:59:04] SAMPLER step 54: recent-tail 231/432 draws (53.5%), distinct blocks 1509/4775, max block repeats 20
+Sample at step 54:
+    User: "why does nothing your code must change nothing first?"
+    Joe: "A test you moved like clear compled at the"
+# [2026-12-17 07:59:04] SAMPLE step 54:
+# 
+# User: why does nothing your code must change nothing first?
+# Joe: A test you moved like clear compled at the
+  step    57/500 | loss 2.3237 | lr 1.00e-04 | 0.03 steps/s
+  sampler: recent-tail 248/456 draws (54.4%), distinct blocks 1567/4775, max block repeats 22
+57,2.3237,1.00e-04,0.03,1797512435.5125508
+# [2026-12-17 08:00:35] SAMPLER step 57: recent-tail 248/456 draws (54.4%), distinct blocks 1567/4775, max block repeats 22
+Sample at step 57:
+    User: "is a transformer for a single column or allows than a selective the reader that checks it"
+    Joe: ""
+# [2026-12-17 08:00:36] SAMPLE step 57:
+# 
+# User: is a transformer for a single column or allows than a selective the reader that checks it
+Model saved to /data/data/com.termux/files/home/github-projects/jb/data/experts/coding/coding.npz
+# [2026-12-17 08:01:07] SAMPLER FINAL: recent-tail 253/464 draws (54.5%), distinct blocks 1575/4775, max block repeats 23
+# [2026-12-17 08:01:07] FINISH at step 59
+
+Done. Expert 'coding' saved to /data/data/com.termux/files/home/github-projects/jb/data/experts/coding/coding.npz
+Time: 1736.1s | Final loss: 2.4974
+Sampler: recent-tail 253/464 draws (54.5%), distinct blocks 1575/4775, max block repeats 23

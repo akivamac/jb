@@ -1,6 +1,6 @@
 # Low-Reasoning Generation Kit
 
-Use this skill when generating candidate training data with a low-reasoning model (for example Qwen3.5 35B A3B used through an API). The goal is small, correct candidate batches that pass the normal review pipeline.
+Use this skill when generating candidate training data with a low-reasoning model (for example Qwen4-35B-A3B through the OpenCode/lemonade route). The goal is small, correct candidate batches that pass the normal review pipeline.
 
 ## Purpose
 - Produce narrow candidate `User:`/`Joe:` pairs for one expert and one topic pattern.
@@ -63,10 +63,11 @@ Joe: It is missing the closing parenthesis and has an unclosed string. The fixed
 - [ ] Output target is `data/experts/<expert>/dirty-data.txt` (review required), not `*_train.txt`.
 
 ## Run the generator
-- OpenCode route (OpenCode holds the provider key/auth): `python3 generate_dirty_data.py --transport opencode --model lemonade/Qwen4-35B-A3B --brief <brief.md> --target-lines 50 --hard-lines 80`
-- Direct API mode (no `opencode run`): `python3 generate_dirty_data.py --transport openai --base-url "https://<host>/v1" --model "<model-id>" --brief <brief.md>`
+- OpenCode route (OpenCode holds the provider key/auth): `python3 generate_dirty_data.py --transport opencode --model lemonade/Qwen4-35B-A3B --brief <brief.md> --max-workers 1`
+- Direct API mode (no `opencode run`): `python3 generate_dirty_data.py --transport openai --base-url "https://<host>/v1" --model "<model-id>" --brief <brief.md> --max-workers 1`
 - Or set `OPENCODE_MODEL`, `OPENCODE_TRANSPORT`, and route-specific settings in `.env.local` (do not inspect/print it).
-- Use `--dry-run` to preview selection only. For low-reasoning models, prefer small batches (e.g. `--target-lines 50 --hard-lines 80`).
+- Use `--dry-run` to preview selection only. For Qwen, keep `--max-workers 1` and let the Qwen auto-cap apply (target/hard lines `40/60`, token caps); pass explicit `--target-lines`/`--hard-lines` only intentionally to override it.
+- Run one Qwen model instance at a time: check for existing generator/review/OpenCode `dirty-data` runs first (`pgrep -af ...`); the Qwen server rejects multiple model loads. Run draft generation/review in the background so it does not block the main conversation. Rerun the same command to resume from `dirty-data.progress.json`; the full flow is in `skills/data-pipeline-operations.md`.
 
 ## Quality checks (before staging/review)
 - **Format**: valid `User:`/`Joe:` blocks; no blank lines inside blocks; no missing `Joe:`; block separator is one blank line.

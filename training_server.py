@@ -109,7 +109,25 @@ _log_stream_lock = threading.Lock()
 _log_stream_active = 0          # current concurrent /api/logs SSE streams
 MAX_LOG_STREAMS = 20            # cap to avoid thread/FD exhaustion
 
+# --- Generation manager (dirty-data candidate generation; no training) ---
+_gen_lock = threading.Lock()
+_gen_job = None  # active job dict
+_gen_seq = 0
+MAX_GEN_LOG_LINES = 2000
+
+
 _ALLOWED_ORIGINS = {'http://localhost:9091', 'http://127.0.0.1:9091'}
+
+GEN_SCRIPT = os.path.join(BASE, 'generate_dirty_data.py')
+PREP_SCRIPT = os.path.join(BASE, 'prep_data.py')
+MERGE_SCRIPT = os.path.join(BASE, 'merge_dirty_data.py')
+GEN_TRANSPORTS = {'opencode', 'openai'}
+GEN_DEFAULT_MODEL = 'opencode/big-pickle'
+# Status labels emitted by generate_dirty_data.py that indicate a problem.
+GEN_ERROR_LABELS = (
+    'api error', 'config error', 'target incomplete', 'stopped',
+    'model unavailable', 'offline', 'context overflow', 'error',
+)
 
 def _cors_headers(origin):
     """CORS headers echoing only the dashboard's own origins; else none."""
@@ -120,6 +138,449 @@ def _cors_headers(origin):
 def _notify_async(message):
     """Send notification off-thread so callers never block on _state_lock."""
     threading.Thread(target=send_notification, args=(message,), daemon=True).start()
+
+
+def _validate_expert_name(name):
+    return bool(re.match(r'^[a-z_][a-z0-9_]*$', name or ''))
+
+
+def _expert_dir(name):
+    if not _validate_expert_name(name):
+        return None
+    root = os.path.realpath(os.path.join(DATA, 'experts'))
+    path = os.path.realpath(os.path.join(root, name))
+    if os.path.dirname(path) != root:
+        return None
+    return path
+
+
+def _list_generation_briefs(expert):
+    edir = _expert_dir(expert)
+    if not edir or not os.path.isdir(edir):
+        return []
+    bdir = os.path.join(edir, 'training_briefs')
+    if not os.path.isdir(bdir):
+        return []
+    items = []
+    for fn in sorted(os.listdir(bdir)):
+        if not fn.lower().endswith(('.txt', '.md')):
+            continue
+        path = os.path.join(bdir, fn)
+        if not os.path.isfile(path):
+            continue
+        real = os.path.realpath(path)
+        if os.path.dirname(real) != os.path.realpath(bdir):
+            continue
+        try:
+            st = os.stat(real)
+        except OSError:
+            continue
+        items.append({
+            'name': fn,
+            'path': os.path.relpath(real, BASE),
+            'size': st.st_size,
+            'mtime': time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(st.st_mtime)),
+        })
+    return items
+
+
+def _parse_brief_target_pairs(path):
+    try:
+        with open(path, encoding='utf-8', errors='replace') as f:
+            text = f.read(20000)
+    except OSError:
+        return None
+    m = re.search(r'\bcreate\s+exactly\s+(\d+)\s+(?:[A-Za-z0-9_/-]+\s+){0,3}pairs?\b', text, re.IGNORECASE)
+    if not m:
+        return None
+    try:
+        n = int(m.group(1))
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
+def _read_progress_ledger(expert):
+    edir = _expert_dir(expert)
+    if not edir:
+        return {'version': 1, 'briefs': {}}
+    path = os.path.join(edir, 'dirty-data.progress.json')
+    try:
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+    except (OSError, ValueError, json.JSONDecodeError):
+        return {'version': 1, 'briefs': {}}
+    if not isinstance(data, dict):
+        return {'version': 1, 'briefs': {}}
+    briefs = data.get('briefs')
+    if not isinstance(briefs, dict):
+        briefs = {}
+    return {'version': data.get('version', 1), 'briefs': briefs}
+
+
+def _count_dirty_pairs(path):
+    count = 0
+    try:
+        with open(path, encoding='utf-8', errors='replace') as f:
+            for line in f:
+                if line.startswith('User: '):
+                    count += 1
+    except OSError:
+        return 0
+    return count
+
+
+def _generation_review_state(expert):
+    edir = _expert_dir(expert)
+    if not edir:
+        return {'error': 'invalid expert'}
+    dirty_path = os.path.join(edir, 'dirty-data.txt')
+    review_path = os.path.join(edir, 'dirty-data.review.txt')
+    review2_path = os.path.join(edir, 'dirty-data.review_v2.txt')
+    train_path = os.path.join(edir, f'{expert}_train.txt')
+    state = {
+        'expert': expert,
+        'dirty_exists': os.path.exists(dirty_path),
+        'dirty_pairs': _count_dirty_pairs(dirty_path) if os.path.exists(dirty_path) else 0,
+        'dirty_bytes': os.path.getsize(dirty_path) if os.path.exists(dirty_path) else 0,
+        'dirty_mtime': (time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(os.path.getmtime(dirty_path)))
+                        if os.path.exists(dirty_path) else None),
+        'review_exists': os.path.exists(review_path),
+        'review_v2_exists': os.path.exists(review2_path),
+        'train_pairs': _count_dirty_pairs(train_path) if os.path.exists(train_path) else 0,
+        'train_bytes': os.path.getsize(train_path) if os.path.exists(train_path) else 0,
+    }
+    try:
+        if os.path.exists(dirty_path):
+            h = hashlib.sha256()
+            with open(dirty_path, 'rb') as f:
+                for chunk in iter(lambda: f.read(65536), b''):
+                    h.update(chunk)
+            state['dirty_sha256'] = h.hexdigest()
+        else:
+            state['dirty_sha256'] = None
+    except OSError:
+        state['dirty_sha256'] = None
+    for key, path in (('review', review_path), ('review_v2', review2_path)):
+        info = {'exists': os.path.exists(path), 'reviewer': None, 'sha256': None, 'verdicts': 0}
+        if os.path.exists(path):
+            try:
+                with open(path, encoding='utf-8', errors='replace') as f:
+                    for raw in f:
+                        line = raw.strip()
+                        if line.lower().startswith('reviewer:'):
+                            info['reviewer'] = line.split(':', 1)[1].strip() or None
+                        elif line.lower().startswith('sha256:'):
+                            info['sha256'] = line.split(':', 1)[1].strip() or None
+                        elif re.match(r'^\d+:(ACCEPT|REJECT)\b', line):
+                            info['verdicts'] += 1
+            except OSError:
+                pass
+        state[key] = info
+    ledger = _read_progress_ledger(expert)
+    state['progress'] = ledger.get('briefs', {})
+    return state
+
+
+def _generation_job_snapshot(job, include_log=False, log_limit=200):
+    if not job:
+        return None
+    with _gen_lock:
+        snap = {k: v for k, v in job.items() if k not in ('proc', 'thread', 'log_lines')}
+        log_lines = list(job.get('log_lines') or [])
+        snap['log_size'] = len(log_lines)
+    if include_log:
+        limit = max(1, min(2000, int(log_limit or 200)))
+        snap['log'] = log_lines[-limit:]
+    return snap
+
+
+def _gen_append(job, line):
+    line = str(line).rstrip('\n')
+    now = time.strftime('%H:%M:%S')
+    entry = f'[{now}] {line}'
+    with _gen_lock:
+        lines = job.setdefault('log_lines', [])
+        lines.append(entry)
+        del lines[:-MAX_GEN_LOG_LINES]
+        # lightweight progress parsing
+        m = re.search(r'\bpairs\s+(\d+)/(\d+)\b', line)
+        if m:
+            job['pairs_saved'] = int(m.group(1))
+            job['pairs_target'] = int(m.group(2))
+        # e.g. "(+3 this round)" / "(+2 after append cutoff)"
+        m2 = re.search(r'\(\+(\d+)\s+[^)]*\)', line)
+        if m2:
+            job['last_round_pairs'] = int(m2.group(1))
+        if 'saved;' in line.lower() or 'blocks saved' in line.lower():
+            m3 = re.search(r'(\d+)\s+blocks?/(\d+)\s+pairs?\s+saved', line, re.IGNORECASE)
+            if m3:
+                job['blocks_saved_total'] = job.get('blocks_saved_total', 0) + int(m3.group(1))
+                job['pairs_saved_total'] = job.get('pairs_saved_total', 0) + int(m3.group(2))
+        # print_status() emits "<ts> <icon> <label> | <detail>"; the label sits
+        # before the pipe, so only inspect that segment to avoid false hits
+        # from ordinary words in the detail text.
+        label_part = line.split('|', 1)[0].strip().lower()
+        if (line.startswith('❗') or line.startswith('❌') or
+                label_part.startswith('error') or
+                any(label_part.endswith(err) for err in GEN_ERROR_LABELS)):
+            job['last_error'] = line[:500]
+        job['last_line'] = line[:500]
+        job['updated_at'] = time.time()
+
+
+def _gen_finish(job, status, error=None):
+    with _gen_lock:
+        if job.get('status') not in ('running', 'stopping'):
+            return
+        job['status'] = status
+        job['error'] = error
+        job['finished_at'] = time.time()
+        job['rc'] = job.get('rc')
+    _gen_append(job, f'job {status}' + (f': {error}' if error else ''))
+
+
+def _start_generation_job(payload):
+    """Validate and start generate_dirty_data.py as a managed background job."""
+    global _gen_job, _gen_seq
+    if not isinstance(payload, dict):
+        return None, 'invalid payload'
+    expert = (payload.get('expert') or '').strip()
+    if not _validate_expert_name(expert):
+        return None, 'invalid expert'
+    edir = _expert_dir(expert)
+    if not edir or not os.path.isdir(edir):
+        return None, f'unknown expert: {expert}'
+    briefs = payload.get('briefs') or []
+    if isinstance(briefs, str):
+        briefs = [briefs]
+    if not isinstance(briefs, list) or not briefs:
+        return None, 'select at least one brief'
+    brief_paths = []
+    seen = set()
+    bdir = os.path.realpath(os.path.join(edir, 'training_briefs'))
+    for item in briefs:
+        name = os.path.basename(str(item or '').strip())
+        if not name or not name.lower().endswith(('.txt', '.md')):
+            return None, f'invalid brief name: {item!r}'
+        if name in seen:
+            continue
+        seen.add(name)
+        full = os.path.realpath(os.path.join(bdir, name))
+        if os.path.dirname(full) != bdir or not os.path.isfile(full):
+            return None, f'brief not found: {name}'
+        brief_paths.append(full)
+    if not brief_paths:
+        return None, 'no valid briefs selected'
+
+    transport = str(payload.get('transport') or 'opencode').strip().lower()
+    if transport not in GEN_TRANSPORTS:
+        return None, 'invalid transport'
+    model = str(payload.get('model') or GEN_DEFAULT_MODEL).strip() or GEN_DEFAULT_MODEL
+    # Safety: never allow empty model string weirdness; keep as provided.
+    base_url = str(payload.get('base_url') or '').strip()
+    if transport == 'openai' and not base_url:
+        env_base = os.environ.get('OPENCODE_BASE_URL', '').strip()
+        if not env_base:
+            return None, 'base_url required for openai transport (or set OPENCODE_BASE_URL)'
+    target_pairs = payload.get('target_pairs')
+    if target_pairs in ('', None):
+        target_pairs = None
+    else:
+        try:
+            target_pairs = int(target_pairs)
+        except (TypeError, ValueError):
+            return None, 'invalid target_pairs'
+        if target_pairs < 1 or target_pairs > 5000:
+            return None, 'target_pairs out of range'
+    max_workers = payload.get('max_workers')
+    if max_workers in ('', None):
+        max_workers = None
+    else:
+        max_workers = str(max_workers).strip()
+        if len(max_workers) > 20:
+            return None, 'invalid max_workers'
+    fresh_progress = bool(payload.get('fresh_progress', False))
+
+    cmd = [PYTHON, '-u', GEN_SCRIPT]
+    for bp in brief_paths:
+        cmd += ['--brief', bp]
+    # Explicit expert makes brief ownership validation unambiguous. Briefs are
+    # run sequentially in one process; --max-workers 1 keeps generation serial.
+    cmd += ['--expert', expert]
+    cmd += ['--model', model]
+    cmd += ['--transport', transport]
+    if base_url:
+        cmd += ['--base-url', base_url]
+    if target_pairs is not None:
+        cmd += ['--target-pairs', str(target_pairs)]
+    if max_workers:
+        cmd += ['--max-workers', max_workers]
+    if fresh_progress:
+        cmd += ['--fresh-progress']
+
+    with _gen_lock:
+        global_job = _gen_job
+        if global_job and global_job.get('status') in ('running', 'stopping'):
+            return None, 'generation already running'
+        _gen_seq += 1
+        job = {
+            'id': f'gen-{int(time.time())}-{_gen_seq}',
+            'expert': expert,
+            'briefs': [os.path.basename(p) for p in brief_paths],
+            'brief_paths': [os.path.relpath(p, BASE) for p in brief_paths],
+            'model': model,
+            'transport': transport,
+            'base_url': base_url or None,
+            'target_pairs': target_pairs,
+            'max_workers': max_workers,
+            'fresh_progress': fresh_progress,
+            'status': 'running',
+            'started_at': time.time(),
+            'finished_at': None,
+            'updated_at': time.time(),
+            'rc': None,
+            'error': None,
+            'last_line': None,
+            'last_error': None,
+            'pairs_saved': None,
+            'pairs_target': target_pairs,
+            'last_round_pairs': None,
+            'blocks_saved_total': 0,
+            'pairs_saved_total': 0,
+            'log_lines': [],
+            'cmd': cmd,
+            'proc': None,
+            'thread': None,
+        }
+        # precompute targets from briefs/ledger for UI
+        targets = []
+        ledger = _read_progress_ledger(expert).get('briefs', {})
+        display_target = target_pairs
+        display_saved = 0
+        for bp in brief_paths:
+            name = os.path.basename(bp)
+            t = target_pairs if target_pairs is not None else _parse_brief_target_pairs(bp)
+            entry = ledger.get(name) if isinstance(ledger, dict) else None
+            saved = 0
+            if isinstance(entry, dict):
+                try:
+                    saved = max(0, int(entry.get('pairs', 0) or 0))
+                except (TypeError, ValueError):
+                    saved = 0
+            targets.append({'brief': name, 'target_pairs': t, 'ledger_pairs': saved})
+            if display_target is None and isinstance(t, int) and t > 0:
+                display_target = t
+                display_saved = min(saved, t)
+        job['brief_targets'] = targets
+        # The generator compares a per-brief target against the shared dirty-data
+        # pair count, so the UI progress uses a single representative target.
+        job['planned_target_pairs'] = display_target
+        job['planned_saved_pairs'] = display_saved
+        _gen_job = job
+
+    log_path = os.path.join(DATA, '_gen', 'dashboard_generation.log')
+    try:
+        os.makedirs(os.path.dirname(log_path), exist_ok=True)
+    except OSError:
+        pass
+
+    def _run():
+        rc = None
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=BASE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+            )
+            with _gen_lock:
+                job['proc'] = proc
+                job['pid'] = proc.pid
+            _gen_append(job, f"started: {' '.join(cmd[:4])} ... ({len(brief_paths)} brief(s))")
+            # stream output
+            assert proc.stdout is not None
+            logf = None
+            try:
+                try:
+                    logf = open(log_path, 'a', encoding='utf-8')
+                except OSError:
+                    logf = None
+                for raw in proc.stdout:
+                    line = raw.rstrip('\n')
+                    _gen_append(job, line)
+                    if logf:
+                        try:
+                            logf.write(line + '\n')
+                            logf.flush()
+                        except OSError:
+                            pass
+                    with _gen_lock:
+                        if job.get('status') == 'stopping' and proc.poll() is None:
+                            pass
+            finally:
+                try:
+                    if logf:
+                        logf.close()
+                except Exception:
+                    pass
+            rc = proc.wait()
+            with _gen_lock:
+                job['rc'] = rc
+                status = job.get('status')
+            if status == 'stopping':
+                _gen_finish(job, 'stopped', 'stopped by user')
+            elif rc == 0:
+                _gen_finish(job, 'completed', None)
+            else:
+                _gen_finish(job, 'failed', f'exit code {rc}')
+        except Exception as e:
+            with _gen_lock:
+                job['rc'] = rc
+            _gen_finish(job, 'failed', str(e)[:500])
+        finally:
+            with _gen_lock:
+                proc = job.get('proc')
+                if proc and proc.poll() is None:
+                    try:
+                        proc.terminate()
+                    except Exception:
+                        pass
+
+    t = threading.Thread(target=_run, name='generation-job', daemon=True)
+    with _gen_lock:
+        job['thread'] = t
+    t.start()
+    return _generation_job_snapshot(job), None
+
+
+def _stop_generation_job():
+    with _gen_lock:
+        job = _gen_job
+        if not job or job.get('status') != 'running':
+            return None, 'no running generation job'
+        job['status'] = 'stopping'
+        proc = job.get('proc')
+    _gen_append(job, 'stop requested')
+    if proc and proc.poll() is None:
+        try:
+            proc.terminate()
+        except Exception:
+            pass
+        # escalate in background
+        def _kill_later():
+            try:
+                proc.wait(timeout=8)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        threading.Thread(target=_kill_later, daemon=True).start()
+    return _generation_job_snapshot(job), None
+
 
 # --- Helpers ---
 
@@ -1740,6 +2201,20 @@ class TrainingHandler(BaseHTTPRequestHandler):
             self._handle_paused_external()
             return
 
+        if parsed.path == '/api/generation/status':
+            qs = parse_qs(parsed.query)
+            expert = (qs.get('expert', [''])[0] or '').strip()
+            include_log = (qs.get('log', ['0'])[0] or '0') in ('1', 'true', 'yes')
+            log_limit = qs.get('log_limit', ['200'])[0]
+            self._handle_generation_status(expert, include_log, log_limit)
+            return
+
+        if parsed.path == '/api/generation/briefs':
+            qs = parse_qs(parsed.query)
+            expert = (qs.get('expert', [''])[0] or '').strip()
+            self._handle_generation_briefs(expert)
+            return
+
         # Serve static files
         path = parsed.path.lstrip('/')
         if path == '' or path == '/':
@@ -1888,6 +2363,18 @@ class TrainingHandler(BaseHTTPRequestHandler):
             return
         if parsed.path == '/api/wizard':
             self._handle_wizard(data)
+            return
+        if parsed.path == '/api/generation/start':
+            self._handle_generation_start(data)
+            return
+        if parsed.path == '/api/generation/stop':
+            self._handle_generation_stop(data)
+            return
+        if parsed.path == '/api/generation/prep':
+            self._handle_generation_prep(data)
+            return
+        if parsed.path == '/api/generation/merge':
+            self._handle_generation_merge(data)
             return
 
         self._json({'error': 'not found'}, 404)
@@ -3463,6 +3950,128 @@ class TrainingHandler(BaseHTTPRequestHandler):
                 'stderr': job.get('stderr') or '',
             }
         self._json(payload)
+
+    # --- Generation handlers ---
+
+    def _handle_generation_briefs(self, expert):
+        if not _validate_expert_name(expert):
+            self._json({'error': 'invalid expert'}, 400)
+            return
+        edir = _expert_dir(expert)
+        if not edir or not os.path.isdir(edir):
+            self._json({'error': f'unknown expert: {expert}'}, 404)
+            return
+        briefs = _list_generation_briefs(expert)
+        ledger = _read_progress_ledger(expert).get('briefs', {})
+        for b in briefs:
+            full = os.path.realpath(os.path.join(BASE, b['path']))
+            b['target_pairs'] = _parse_brief_target_pairs(full)
+            entry = ledger.get(b['name']) if isinstance(ledger, dict) else None
+            if isinstance(entry, dict):
+                b['progress'] = {
+                    'pairs': entry.get('pairs'),
+                    'plain_pairs': entry.get('plain_pairs'),
+                    'multi_turn_blocks': entry.get('multi_turn_blocks'),
+                    'correction_blocks': entry.get('correction_blocks'),
+                    'updated_at': entry.get('updated_at'),
+                }
+            else:
+                b['progress'] = None
+        self._json({'ok': True, 'expert': expert, 'briefs': briefs})
+
+    def _handle_generation_status(self, expert, include_log=False, log_limit=200):
+        with _gen_lock:
+            job = _gen_job
+        payload = {
+            'ok': True,
+            'job': _generation_job_snapshot(job, include_log=include_log, log_limit=log_limit),
+        }
+        if expert:
+            if not _validate_expert_name(expert):
+                self._json({'error': 'invalid expert'}, 400)
+                return
+            edir = _expert_dir(expert)
+            if not edir or not os.path.isdir(edir):
+                self._json({'error': f'unknown expert: {expert}'}, 404)
+                return
+            payload['review_state'] = _generation_review_state(expert)
+        self._json(payload)
+
+    def _handle_generation_start(self, data):
+        job, err = _start_generation_job(data)
+        if err:
+            code = 409 if 'already running' in err else 400
+            self._json({'error': err}, code)
+            return
+        self._json({'ok': True, 'job': job})
+
+    def _handle_generation_stop(self, data):
+        job, err = _stop_generation_job()
+        if err:
+            code = 409 if 'no running' in err else 400
+            self._json({'error': err}, code)
+            return
+        self._json({'ok': True, 'job': job})
+
+    def _handle_generation_prep(self, data):
+        expert = (data.get('expert') or '').strip()
+        if not _validate_expert_name(expert):
+            self._json({'error': 'invalid expert'}, 400)
+            return
+        edir = _expert_dir(expert)
+        if not edir or not os.path.isdir(edir):
+            self._json({'error': f'unknown expert: {expert}'}, 404)
+            return
+        dirty = os.path.join(edir, 'dirty-data.txt')
+        if not os.path.exists(dirty):
+            self._json({'error': 'dirty-data.txt not found'}, 404)
+            return
+        cmd = [PYTHON, PREP_SCRIPT, '--name', expert, '--input', dirty]
+        try:
+            r = subprocess.run(cmd, cwd=BASE, capture_output=True, text=True, timeout=120)
+        except subprocess.TimeoutExpired:
+            self._json({'error': 'prep_data.py timed out'}, 504)
+            return
+        except Exception as e:
+            self._json({'error': str(e)[:500]}, 500)
+            return
+        out = (r.stdout or '') + (('\n' + r.stderr) if r.stderr else '')
+        self._json({
+            'ok': r.returncode == 0,
+            'rc': r.returncode,
+            'output': out[-8000:],
+            'review_state': _generation_review_state(expert),
+        }, 200 if r.returncode == 0 else 500)
+
+    def _handle_generation_merge(self, data):
+        expert = (data.get('expert') or '').strip()
+        if not _validate_expert_name(expert):
+            self._json({'error': 'invalid expert'}, 400)
+            return
+        edir = _expert_dir(expert)
+        if not edir or not os.path.isdir(edir):
+            self._json({'error': f'unknown expert: {expert}'}, 404)
+            return
+        require_v2 = bool(data.get('require_v2', False))
+        cmd = [PYTHON, MERGE_SCRIPT]
+        if require_v2:
+            cmd.append('--require-v2')
+        cmd.append(expert)
+        try:
+            r = subprocess.run(cmd, cwd=BASE, capture_output=True, text=True, timeout=120)
+        except subprocess.TimeoutExpired:
+            self._json({'error': 'merge_dirty_data.py timed out'}, 504)
+            return
+        except Exception as e:
+            self._json({'error': str(e)[:500]}, 500)
+            return
+        out = (r.stdout or '') + (('\n' + r.stderr) if r.stderr else '')
+        self._json({
+            'ok': r.returncode == 0,
+            'rc': r.returncode,
+            'output': out[-8000:],
+            'review_state': _generation_review_state(expert),
+        }, 200 if r.returncode == 0 else 500)
 
     def _json(self, obj, code=200):
         data = json.dumps(obj).encode()

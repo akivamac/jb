@@ -93,10 +93,36 @@ SHA256: <hash printed by prep_data.py>
 - `python3 training_cli.py` provides the terminal training dashboard.
 - `python3 battery_watch.py` logs Termux battery level changes and drain rates;
   see [`docs/battery-watch.md`](docs/battery-watch.md).
+- `python3 resource_watch.py` watches Termux RAM, swap, and CPU pressure and
+  sends `termux-notification` alerts before memory pressure can crash Termux
+  (`--exit-on-warning` exits nonzero after alerting; see
+  [`skills/termux-monitoring.md`](skills/termux-monitoring.md)).
 
 Training experts normally runs through `python3 training_server.py` or
 `python3 training/train_expert.py`. Do not launch training work directly or
 stop a running job until the dashboard and the expert lock/log state agree.
+
+### Generation tab (port 9091)
+
+The **Generation** tab in the dashboard exposes candidate generation without
+starting training. It lists each expert's `training_briefs/` files, supports
+multi-select/queued briefs, and runs `generate_dirty_data.py` with the
+dashboard's model default; multiple briefs run sequentially in one managed job.
+The panel polls live status, pair/round progress, rough ETA, errors, and the
+log tail. It also shows `dirty-data.txt` / review / train-file state and offers
+explicit confirmed actions for `prep_data.py` and `merge_dirty_data.py`
+(optional `--require-v2`). Generation and merge still follow the mandatory
+pipeline above; briefs are instructions, never training data. Restart
+`training_server.py` after changing it to load these endpoints.
+
+API (all on port 9091):
+
+- `GET /api/generation/briefs?expert=<name>` — brief files, parsed target pairs, saved ledger progress.
+- `GET /api/generation/status?expert=<name>&log=1&log_limit=200` — job snapshot, log tail, review/merge state.
+- `POST /api/generation/start` — `{expert, briefs, model, transport, base_url, target_pairs, max_workers, fresh_progress}`.
+- `POST /api/generation/stop` — stop only the job started by the dashboard.
+- `POST /api/generation/prep` — `{expert}`; runs `prep_data.py` in place.
+- `POST /api/generation/merge` — `{expert, require_v2}`; runs `merge_dirty_data.py`.
 
 ## File groups
 
@@ -133,4 +159,6 @@ logging, and tests are in [`docs/new-data-priority.md`](docs/new-data-priority.m
 - Run `python3 -m unittest training/test_corpus.py` for corpus encoding tests.
 - Run `python3 -m unittest training/test_console_progress.py` for training
   progress formatting tests.
+- Run `python3 -m unittest training/test_generation_dashboard.py` for the
+  Generation tab backend tests (mocked subprocesses, temp dirs).
 
