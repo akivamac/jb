@@ -94,8 +94,9 @@ SHA256: <hash printed by prep_data.py>
 - `python3 battery_watch.py` logs Termux battery level changes and drain rates;
   see [`docs/battery-watch.md`](docs/battery-watch.md).
 - `python3 resource_watch.py` watches Termux RAM, swap, and CPU pressure and
-  sends `termux-notification` alerts before memory pressure can crash Termux
-  (`--exit-on-warning` exits nonzero after alerting; see
+  sends `termux-notification` alerts before memory pressure can crash Termux.
+  Defaults warn at 10% available RAM and critical at 5%; `--exit-on-critical`
+  keeps monitoring through warnings and exits only on critical (see
   [`skills/termux-monitoring.md`](skills/termux-monitoring.md)).
 
 Training experts normally runs through `python3 training_server.py` or
@@ -109,11 +110,15 @@ starting training. It lists each expert's `training_briefs/` files, supports
 multi-select/queued briefs, and runs `generate_dirty_data.py` with the
 dashboard's model default; multiple briefs run sequentially in one managed job.
 The panel polls live status, pair/round progress, rough ETA, errors, and the
-log tail. It also shows `dirty-data.txt` / review / train-file state and offers
-explicit confirmed actions for `prep_data.py` and `merge_dirty_data.py`
-(optional `--require-v2`). Generation and merge still follow the mandatory
-pipeline above; briefs are instructions, never training data. Restart
-`training_server.py` after changing it to load these endpoints.
+log tail. The four-step flow is shown at the top; advanced settings (model,
+transport, target pairs, workers) are collapsed under **Advanced options**.
+It also shows `dirty-data.txt` / review / train-file state, flags whether the
+review still matches the staged candidates, and offers explicit confirmed
+actions for `prep_data.py` and `merge_dirty_data.py` (optional second review).
+Clean/merge buttons stay disabled while a run is active. Generation and merge
+still follow the mandatory pipeline above; briefs are instructions, never
+training data. Restart `training_server.py` after changing it to load the
+latest endpoints.
 
 API (all on port 9091):
 
@@ -140,17 +145,41 @@ API (all on port 9091):
 
 ## New-data priority
 
-Both trainers prioritize recently appended data by default; full behavior,
+The expert trainer prioritizes recently appended data by default; the router
+trains raw-first with a held-out raw-message validation split. Full behavior,
 logging, and tests are in [`docs/new-data-priority.md`](docs/new-data-priority.md).
 
 - Experts (`training/train_expert.py`): `--recent-blocks 100`,
   `--recent-prob 0.5`, `--recent-steps 0` (all steps). Pass `--recent-prob 0`
   to restore uniform sampling.
-- Router (`training/train_router.py`): `--recent-blocks 50`; recent augmented
-  examples fill up to 50% of each class target with a 25% per-source cap;
-  older examples fill the rest. Pass `--recent-blocks 0` to disable.
+- Router (`training/train_router.py`): `--recent-blocks 0` by default (recent
+  raw messages are opt-in). Default raw-first selection targets
+  `TARGET_PER_CLASS = 1500` label mass per expert, about 90% real raw `User:`
+  messages plus 10% clean class-specific keyword augmentation
+  (`AUGMENT_TARGET_SHARE = 0.1`); exact cross-class duplicates and colliding
+  generic augmentation strings are removed before selection. `--val-frac 0.2`
+  holds out raw messages per expert before augmentation for validation
+  (`--val-frac 0` disables the holdout). Mixed-intent rows use
+  `--mixed-samples 100` per non-greeting expert by default (greeting prefix +
+  real expert message, soft labels 0.5 greeting / 0.5 expert) plus targeted
+  greeting + generic-content probes (`hi, what is something?`,
+  `hey, what are scales?`, etc.), with class label mass kept balanced;
+  `--mixed-samples 0` disables them. Generic `what is that/this/it/something`
+  fallbacks are included in knowledge augmentation. `--steps` defaults to
+  3000.
+- Shared router post-processing (`training/routing.py`, used by `server.py` and
+  `training/eval_router.py`): punctuation-only messages (`...`, `???`) fall
+  back to `knowledge`; topic-free `what is that/this/it/something?` questions
+  route to `knowledge`; a greeting prefix followed by content reclassifies the
+  remainder and blends greeting + the remainder expert 50/50 (pure
+  pleasantries such as `hi, how are you?` stay greeting-only). Top-1/top-2
+  selection and squared-weight normalization stay centralized there.
 - The dashboard launches both trainers without overriding these flags, so the
   defaults apply.
+- Router evaluation: `python3 training/eval_router.py --per-class 80` reports
+  held-out raw accuracy/confusion and edge-prompt routing through the shared
+  routing helper (including mixed greeting+content probes and punctuation
+  fallbacks).
 
 ## Validation
 

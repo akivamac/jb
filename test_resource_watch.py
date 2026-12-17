@@ -172,10 +172,10 @@ class WatcherTests(unittest.TestCase):
         self.assertEqual(ok["level"], "ok")
         self.assertEqual(ok["reasons"], [])
 
-        # 500MB / 4000MB = 12.5% -> below warn 15% and warn 600MB.
+        # 320MB / 4000MB = 8% -> below warn 10% and warn 600MB.
         watcher.prime_cpu(cpu_times(1000, 500), 2.0)
         warn = watcher.observe(
-            parses(500, 4000),
+            parses(320, 4000),
             cpu_times(2000, 900),
             top_rows(),
             3.0,
@@ -185,10 +185,10 @@ class WatcherTests(unittest.TestCase):
         self.assertIn("ram_mb_warn", warn["reason_codes"])
         self.assertTrue(any("RAM available" in r for r in warn["reasons"]))
 
-        # 250MB / 4000MB = 6.25% -> below crit pct 8% and crit 300MB.
+        # 150MB / 4000MB = 3.75% -> below crit pct 5% and crit 300MB.
         watcher.prime_cpu(cpu_times(1000, 500), 4.0)
         crit = watcher.observe(
-            parses(250, 4000),
+            parses(150, 4000),
             cpu_times(2000, 900),
             top_rows(),
             5.0,
@@ -501,6 +501,28 @@ class LogAndMainTests(unittest.TestCase):
         with patch("resource_watch.subprocess.run", return_value=BadProc()):
             with self.assertRaises(rw.ResourceWatchError):
                 rw.send_termux_notification("critical", record)
+
+    def test_exit_on_critical_keeps_monitoring_through_warning(self):
+        mems = iter([parses(350, 4000), parses(100, 4000)])
+        cpus = iter([
+            cpu_times(1000, 500),
+            cpu_times(1100, 550),
+            cpu_times(1200, 600),
+        ])
+        out = io.StringIO()
+        rc = rw.main(
+            ["--poll-count", "2", "--no-log", "--no-notify", "--exit-on-critical"],
+            read_mem=lambda: next(mems),
+            read_cpu=lambda: next(cpus),
+            read_top=top_rows,
+            clock=lambda: 10.0,
+            sleep=lambda s: None,
+            stdout=out,
+            stderr=io.StringIO(),
+        )
+        self.assertEqual(rc, rw.EXIT_CRITICAL)
+        self.assertIn("[WARN]", out.getvalue())
+        self.assertIn("[CRIT]", out.getvalue())
 
     def test_main_notifies_on_new_warning_only_and_no_notify_flag(self):
         mems = iter([parses(500, 4000), parses(490, 4000), parses(2000, 4000)])

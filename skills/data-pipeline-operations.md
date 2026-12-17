@@ -24,6 +24,7 @@ python3 generate_dirty_data.py --transport opencode --model lemonade/Qwen4-35B-A
 - **Qwen auto-cap:** model ids containing `qwen` (case-insensitive) automatically cap target/hard lines at `40/60` and tokens at total `10000`, prompt `4000`, output `6000` unless explicitly overridden by CLI/env. Startup prints an `Auto cap` line. Use `--max-workers 1` so one request runs at a time.
 - **Ledger/resume:** for briefs with a target or block quotas, progress is stored in `data/experts/<expert>/dirty-data.progress.json` keyed by brief filename with prefix offset, SHA-256, and counts. Rerunning the same command resumes automatically. `--fresh-progress` (or `DIRTY_DATA_FRESH_PROGRESS=1`) resets selected brief entries; rewriting/repairing earlier `dirty-data.txt` bytes invalidates the entry.
 - **Exit codes:** `0` all requested briefs completed/dry-run; `1` incomplete target/quota, failed/stopped brief, or interrupted (target runs cap at 24 requests, 3 zero-progress rounds, 3 invalid attempts, 5 API retries); `2` configuration/setup error. Exit `1` leaves an incomplete candidate file; rerun the same command to resume or fix the issue, then review. Do not hand-edit the ledger.
+- **Always retry failed/incomplete briefs** after the current batch finishes, one Qwen instance at a time (use the progress ledger; it resumes remaining quotas/pairs). If Tailscale/backend is unavailable, pause retries and retry again when it returns rather than busy-looping.
 
 ### Review
 ```bash

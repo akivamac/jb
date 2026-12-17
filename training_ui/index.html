@@ -1003,6 +1003,14 @@ body.dark .main .section-label { background: var(--bg); }
 .gen-field input:focus, .gen-field select:focus { border-color:var(--accent); outline:none; }
 .gen-field-wide { grid-column:1 / -1; }
 .gen-check { display:inline-flex; align-items:center; gap:8px; font-size:13px; color:var(--text); min-height:34px; }
+.gen-steps { font-size:12px; color:var(--text-dim); background:var(--bg); border:1px solid var(--border); border-radius:6px; padding:8px 10px; margin-bottom:12px; line-height:1.5; }
+.gen-advanced { margin-top:12px; border-top:1px solid var(--border); padding-top:10px; }
+.gen-advanced > summary { cursor:pointer; list-style:none; font-size:12px; font-weight:600; color:var(--text-dim); text-transform:uppercase; letter-spacing:.4px; }
+.gen-advanced > summary::-webkit-details-marker { display:none; }
+.gen-advanced > summary::before { content:'▸ '; }
+.gen-advanced[open] > summary::before { content:'▾ '; }
+.gen-hint { font-size:12px; color:var(--text-dim); line-height:1.5; margin-bottom:10px; }
+.gen-panel .btn-mini:disabled { opacity:.5; cursor:not-allowed; }
 .gen-brief-toolbar { display:flex; align-items:center; gap:8px; margin-bottom:6px; }
 .gen-briefs { max-height:220px; overflow:auto; border:1px solid var(--border); border-radius:6px; background:var(--bg); padding:6px; }
 .gen-brief-item { display:flex; align-items:flex-start; gap:8px; padding:5px 4px; font-size:12px; color:var(--text); border-bottom:1px solid var(--border); }
@@ -1011,6 +1019,7 @@ body.dark .main .section-label { background: var(--bg); }
 .gen-brief-name { font-family:'SF Mono',monospace; word-break:break-word; }
 .gen-brief-meta { color:var(--text-dim); margin-left:auto; white-space:nowrap; padding-left:8px; }
 .gen-status-idle { font-size:13px; color:var(--text-dim); }
+.gen-summary { font-size:13px; color:var(--text); line-height:1.5; margin-bottom:10px; }
 .gen-status-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 12px; }
 .gen-kv { font-size:12px; min-width:0; }
 .gen-kv .k { color:var(--text-dim); display:block; margin-bottom:2px; }
@@ -1522,34 +1531,14 @@ details.panel > summary .feat-badge {
   <div class="gen-layout">
     <div class="gen-panel">
       <div class="gen-panel-title">New generation run</div>
+      <div class="gen-steps">1. Pick an expert and briefs · 2. Start generation · 3. Review candidates · 4. Merge accepted blocks</div>
       <div class="gen-grid">
         <label class="gen-field"><span>Expert</span>
           <select id="gen-expert" onchange="onGenExpertChange()"></select>
         </label>
-        <label class="gen-field"><span>Target pairs (optional)</span>
-          <input type="number" id="gen-target-pairs" min="1" placeholder="auto from brief">
-        </label>
-        <label class="gen-field"><span>Transport / model</span>
-          <input type="text" id="gen-model" value="opencode/big-pickle" placeholder="opencode/big-pickle">
-        </label>
-        <label class="gen-field"><span>Transport</span>
-          <select id="gen-transport">
-            <option value="opencode" selected>opencode CLI</option>
-            <option value="openai">openai-compatible</option>
-          </select>
-        </label>
-        <label class="gen-field gen-field-wide"><span>Base URL (openai transport)</span>
-          <input type="text" id="gen-base-url" placeholder="https://host/v1">
-        </label>
-        <label class="gen-field"><span>Max workers</span>
-          <input type="text" id="gen-max-workers" placeholder="auto">
-        </label>
-        <label class="gen-field"><span>Fresh progress</span>
-          <label class="gen-check"><input type="checkbox" id="gen-fresh-progress"> reset saved ledger for selected briefs</label>
-        </label>
       </div>
       <div class="gen-field" style="margin-top:10px">
-        <span>Briefs (select one or more; queue runs sequentially)</span>
+        <span>Briefs (select one or more; several briefs run one after another)</span>
         <div class="gen-brief-toolbar">
           <button type="button" class="btn-mini" onclick="selectAllBriefs(true)">All</button>
           <button type="button" class="btn-mini" onclick="selectAllBriefs(false)">None</button>
@@ -1557,9 +1546,35 @@ details.panel > summary .feat-badge {
         </div>
         <div id="gen-briefs" class="gen-briefs" aria-label="Briefs"></div>
       </div>
+      <details class="gen-advanced">
+        <summary>Advanced options</summary>
+        <div class="gen-grid" style="margin-top:10px">
+          <label class="gen-field"><span>Target pairs (optional)</span>
+            <input type="number" id="gen-target-pairs" min="1" placeholder="from brief" title="Leave blank to use the number written in each brief.">
+          </label>
+          <label class="gen-field"><span>Model</span>
+            <input type="text" id="gen-model" value="opencode/big-pickle" placeholder="opencode/big-pickle" title="Model id used by the generator. Defaults to opencode/big-pickle.">
+          </label>
+          <label class="gen-field"><span>Transport</span>
+            <select id="gen-transport" title="opencode CLI is the default; openai-compatible needs a base URL.">
+              <option value="opencode" selected>opencode CLI</option>
+              <option value="openai">openai-compatible</option>
+            </select>
+          </label>
+          <label class="gen-field"><span>Max workers</span>
+            <input type="text" id="gen-max-workers" placeholder="auto (1 for several briefs)" title="Leave blank for automatic. Several briefs always run one at a time.">
+          </label>
+          <label class="gen-field gen-field-wide"><span>Base URL (openai-compatible transport only)</span>
+            <input type="text" id="gen-base-url" placeholder="https://host/v1">
+          </label>
+          <label class="gen-field gen-field-wide"><span>Fresh progress</span>
+            <label class="gen-check"><input type="checkbox" id="gen-fresh-progress"> ignore saved progress and start these briefs over</label>
+          </label>
+        </div>
+      </details>
       <div class="panel-actions" style="margin-top:12px">
         <button type="button" class="btn btn-train" id="gen-start-btn" onclick="startGeneration()">Start generation</button>
-        <button type="button" class="btn btn-stop" id="gen-stop-btn" onclick="stopGeneration()" style="display:none">Stop</button>
+        <button type="button" class="btn btn-stop" id="gen-stop-btn" onclick="stopGeneration()" style="display:none">Stop generation</button>
         <span id="gen-action-note" style="font-size:12px;color:var(--text-dim)"></span>
       </div>
       <div id="gen-error" class="gen-error" style="display:none"></div>
@@ -1571,14 +1586,15 @@ details.panel > summary .feat-badge {
         <div class="gen-status-idle">No generation run yet.</div>
       </div>
       <div class="gen-panel-title" style="margin-top:14px">Review / merge state</div>
+      <div class="gen-hint">Generation only stages candidates. Review them with <span class="mono">python3 review_dirty_data.py --expert &lt;name&gt;</span> before merging.</div>
       <div id="gen-review-state" class="gen-review-state">
         <div class="gen-status-idle">Select an expert to inspect dirty-data/review state.</div>
       </div>
       <div class="panel-actions" style="margin-top:10px">
         <button type="button" class="btn-mini" onclick="refreshGenerationState()">Refresh state</button>
-        <button type="button" class="btn-mini" onclick="runPrepData()" id="gen-prep-btn">Clean staged candidates</button>
-        <button type="button" class="btn-mini" onclick="runMergeData()" id="gen-merge-btn">Merge accepted</button>
-        <label class="gen-check" style="font-size:12px;color:var(--text-dim)"><input type="checkbox" id="gen-merge-v2"> require v2</label>
+        <button type="button" class="btn-mini" onclick="runPrepData()" id="gen-prep-btn">Clean candidates</button>
+        <button type="button" class="btn-mini" onclick="runMergeData()" id="gen-merge-btn">Merge accepted blocks</button>
+        <label class="gen-check" style="font-size:12px;color:var(--text-dim)"><input type="checkbox" id="gen-merge-v2"> require second review</label>
       </div>
       <div id="gen-review-note" style="margin-top:8px;font-size:12px;color:var(--text-dim)"></div>
     </div>
@@ -1704,6 +1720,7 @@ let evalCache = {};  // {name:[{ts,seed,correct,total,accuracy}]}
 let currentPage = 'experts';
 let genPollTimer = null;
 let genLastJobId = null;
+let genLastLogSig = null;
 
 function showPage(page) {
   currentPage = page === 'generation' ? 'generation' : 'experts';
@@ -1822,6 +1839,28 @@ function setGenBusy(busy) {
   const stop = document.getElementById('gen-stop-btn');
   if (start) start.style.display = busy ? 'none' : '';
   if (stop) stop.style.display = busy ? '' : 'none';
+  // Avoid changing data while generation is writing to dirty-data.txt.
+  ['gen-prep-btn', 'gen-merge-btn'].forEach((id) => {
+    const btn = document.getElementById(id);
+    if (!btn) return;
+    btn.disabled = !!busy;
+    btn.title = busy ? 'Wait until generation finishes' : '';
+  });
+}
+
+function friendlyGenError(msg) {
+  const m = String(msg || '').trim();
+  const known = {
+    'select at least one brief': 'Select at least one brief first.',
+    'invalid expert': 'Choose a valid expert.',
+    'generation already running': 'A generation run is already in progress.',
+    'no running generation job': 'There is no generation run to stop.',
+    'base_url required for openai transport (or set OPENCODE_BASE_URL)':
+      'Enter a base URL when using the openai-compatible transport.',
+    'target_pairs out of range': 'Target pairs must be between 1 and 5000.',
+    'dirty-data.txt not found': 'No staged candidates yet; generate some first.',
+  };
+  return known[m.toLowerCase()] || m;
 }
 
 function fmtTs(sec) {
@@ -1855,12 +1894,21 @@ function renderGenerationStatus(job) {
     const sec = Math.round(remain / rate);
     return sec < 120 ? sec + 's' : Math.round(sec/60) + 'm';
   })() : null;
+  const progressText = target ? ` — ${saved != null ? saved : 0}/${target} pairs (${pct.toFixed(0)}%)` : '';
+  const summary = job.status === 'running'
+    ? `Generating candidates for ${job.expert || 'the selected expert'}${progressText}`
+    : job.status === 'stopping' ? 'Stopping after the current append…'
+    : job.status === 'completed' ? 'Last run finished. Candidates are staged for review.'
+    : job.status === 'failed' ? 'Last run failed — check the last line and log below.'
+    : job.status === 'stopped' ? 'Last run was stopped. Partial candidates may be staged.'
+    : `Last run: ${job.status}`;
   el.innerHTML = `
-    <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
       ${genStatusPill(job.status)}
       <span style="font-size:12px;color:var(--text-dim)">${esc(job.expert || '')}</span>
       <span style="font-size:12px;color:var(--text-dim);margin-left:auto">${esc(job.id || '')}</span>
     </div>
+    <div class="gen-summary">${esc(summary)}</div>
     <div class="gen-status-grid">
       <div class="gen-kv"><span class="k">Briefs</span><span class="v">${esc((job.briefs||[]).join(', ') || '—')}</span></div>
       <div class="gen-kv"><span class="k">Model / transport</span><span class="v">${esc((job.model||'—') + ' / ' + (job.transport||'—'))}</span></div>
@@ -1873,6 +1921,18 @@ function renderGenerationStatus(job) {
     <div class="gen-kv" style="margin-top:10px"><span class="k">Last line</span><span class="v">${esc(job.last_line || '—')}</span></div>`;
 }
 
+function genShaMatches(info, state) {
+  if (info.sha256_matches !== undefined) return !!info.sha256_matches;
+  // Older backends did not send the flag; compare the exposed digests.
+  if (!info.sha256 || !state.dirty_sha256) return false;
+  return String(info.sha256).toLowerCase() === String(state.dirty_sha256).toLowerCase();
+}
+
+function genReviewMatch(info, state) {
+  if (!info || !info.exists) return 'not present';
+  return genShaMatches(info, state) ? 'matches current candidates' : 'out of date — review again';
+}
+
 function renderGenerationReviewState(state) {
   const el = document.getElementById('gen-review-state');
   if (!el) return;
@@ -1881,14 +1941,18 @@ function renderGenerationReviewState(state) {
   const r2 = state.review_v2 || {};
   const shaShort = state.dirty_sha256 ? state.dirty_sha256.slice(0, 12) + '…' : '—';
   const ledgerEntries = state.progress && typeof state.progress === 'object' ? Object.keys(state.progress).length : 0;
+  const ready = state.merge_ready !== undefined
+    ? !!state.merge_ready
+    : (r.exists && genShaMatches(r, state) && r.verdicts > 0);
   el.innerHTML = `
+    <div class="gen-review-row"><span class="k">Ready to merge</span><span class="v"><span class="gen-pill ${ready ? 'ok' : 'warn'}">${ready ? 'yes' : 'not yet'}</span></span></div>
     <div class="gen-review-row"><span class="k">dirty-data.txt</span><span class="v">${state.dirty_exists ? `${state.dirty_pairs} pairs · ${state.dirty_bytes} bytes` : 'missing'}</span></div>
-    <div class="gen-review-row"><span class="k">dirty-data sha256</span><span class="v">${esc(shaShort)}</span></div>
-    <div class="gen-review-row"><span class="k">review v1</span><span class="v">${r.exists ? `${esc(r.reviewer || 'reviewer?')} · ${r.verdicts} verdicts` : 'missing'}</span></div>
-    <div class="gen-review-row"><span class="k">review v2</span><span class="v">${r2.exists ? `${esc(r2.reviewer || 'reviewer?')} · ${r2.verdicts} verdicts` : 'missing'}</span></div>
+    <div class="gen-review-row"><span class="k">candidate fingerprint</span><span class="v">${esc(shaShort)}</span></div>
+    <div class="gen-review-row"><span class="k">review v1</span><span class="v">${r.exists ? `${esc(r.reviewer || 'reviewer?')} · ${r.verdicts} verdicts · ${esc(genReviewMatch(r, state))}` : 'missing'}</span></div>
+    <div class="gen-review-row"><span class="k">review v2</span><span class="v">${r2.exists ? `${esc(r2.reviewer || 'reviewer?')} · ${r2.verdicts} verdicts · ${esc(genReviewMatch(r2, state))}` : 'missing'}</span></div>
     <div class="gen-review-row"><span class="k">train file</span><span class="v">${state.train_pairs} pairs · ${state.train_bytes} bytes</span></div>
     <div class="gen-review-row"><span class="k">progress ledger briefs</span><span class="v">${ledgerEntries}</span></div>
-    <div class="gen-review-row"><span class="k">last dirty update</span><span class="v">${esc(state.dirty_mtime || '—')}</span></div>`;
+    <div class="gen-review-row"><span class="k">last candidates update</span><span class="v">${esc(state.dirty_mtime || '—')}</span></div>`;
 }
 
 async function refreshGenerationState(forceLog) {
@@ -1905,7 +1969,7 @@ async function refreshGenerationState(forceLog) {
     renderGenerationReviewState(data.review_state || null);
     renderGenerationLog(data.job || null, !!forceLog);
     const note = document.getElementById('gen-action-note');
-    if (note) note.textContent = data.job && data.job.status === 'running' ? 'Generation running (managed by dashboard).' : '';
+    if (note) note.textContent = 'Candidates only — this tab never starts training.';
   } catch (e) {
     const el = document.getElementById('gen-status');
     if (el) el.innerHTML = `<div class="gen-error">Status unavailable: ${esc(e.message)}</div>`;
@@ -1916,25 +1980,26 @@ function renderGenerationLog(job, force) {
   const el = document.getElementById('gen-log');
   const meta = document.getElementById('gen-log-meta');
   if (!el) return;
+  const lines = job ? (job.log || []) : [];
   if (!job) {
     if (force || el.textContent === '') el.textContent = 'No generation output yet.';
     if (meta) meta.textContent = '';
     genLastJobId = null;
+    genLastLogSig = null;
     return;
   }
   if (job.id !== genLastJobId) {
     genLastJobId = job.id;
+    genLastLogSig = null;
     el.textContent = '';
   }
-  const lines = job.log || [];
-  if (force) {
-    el.textContent = lines.join('\n') || 'No output yet.';
-  } else if (lines.length) {
-    // status endpoint returns tail; replace for simplicity/robustness
-    const atBottom = (el.scrollTop + el.clientHeight) >= (el.scrollHeight - 30);
-    el.textContent = lines.join('\n');
-    if (atBottom) el.scrollTop = el.scrollHeight;
-  }
+  const sig = `${job.log_size}:${lines.length}:${lines[lines.length - 1] || ''}`;
+  if (!force && sig === genLastLogSig) return;  // nothing changed; keep scroll position
+  const atBottom = (el.scrollTop + el.clientHeight) >= (el.scrollHeight - 30);
+  const scrollTop = el.scrollTop;
+  el.textContent = lines.join('\n') || 'No output yet.';
+  el.scrollTop = atBottom ? el.scrollHeight : scrollTop;
+  genLastLogSig = sig;
   if (meta) meta.textContent = `${lines.length} shown / ${job.log_size || lines.length} lines`;
 }
 
@@ -1946,18 +2011,22 @@ async function startGeneration() {
   if (!expert) { showGenError('Select an expert.'); return; }
   if (!briefs.length) { showGenError('Select at least one brief.'); return; }
   const transport = document.getElementById('gen-transport')?.value || 'opencode';
+  const model = (document.getElementById('gen-model')?.value || '').trim();
+  const workerInput = (document.getElementById('gen-max-workers')?.value || '').trim();
+  let maxWorkers = workerInput || undefined;
+  // Qwen serves one model at a time; several briefs always run one at a time.
+  if (/qwen/i.test(model)) maxWorkers = '1';
+  else if (!maxWorkers && briefs.length > 1) maxWorkers = '1';
   const body = {
     expert,
     briefs,
-    model: (document.getElementById('gen-model')?.value || '').trim() || undefined,
+    model: model || undefined,
     transport,
     base_url: (document.getElementById('gen-base-url')?.value || '').trim() || undefined,
     target_pairs: (document.getElementById('gen-target-pairs')?.value || '').trim() || undefined,
-    max_workers: (document.getElementById('gen-max-workers')?.value || '').trim() || '1',
+    max_workers: maxWorkers,
     fresh_progress: !!document.getElementById('gen-fresh-progress')?.checked,
   };
-  // Sequential by default for multi-brief queue.
-  if (briefs.length > 1 && !body.max_workers) body.max_workers = '1';
   setGenBusy(true);
   try {
     const res = await fetch(API + '/api/generation/start', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
@@ -1985,9 +2054,10 @@ async function stopGeneration() {
 }
 
 function showGenError(msg) {
+  const text = friendlyGenError(msg);
   const err = document.getElementById('gen-error');
-  if (err) { err.style.display = ''; err.textContent = msg; }
-  showToast(msg, 'error');
+  if (err) { err.style.display = ''; err.textContent = text; }
+  showToast(text, 'error');
 }
 
 async function runPrepData() {

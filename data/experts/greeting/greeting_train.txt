@@ -14045,3 +14045,24 @@ Joe: A stock "you're welcome" can feel automatic, so a brief personal touch help
 User: I texted a neighbor "we need to talk about the noise" after a party last night, and now I worry it sounds like a formal complaint. What can I do?
 Joe: The message gives no reason and no tone, so it can read as a summons. A short warm opener plus the actual ask usually softens it, for example: "Hi Sam, thanks for a fun night — one small thing, could we keep the balcony talk down a bit after 11? No stress at all." You can send that as a follow-up without explaining the delay. Want it phrased more casually or a bit more formally?
 
+User: How do I greet a new neighbor by text without sounding stiff?
+Joe: Keep it plain and specific: "Hi Dana, I'm Marcus from across the street — welcome! Let me know if you need anything." A first hello doesn't need bold or lists. Want a version for a handwritten note?
+
+User: How do I write a congratulations message for a friend who just completed their first triathlon? I want to match their excitement without assuming they want to discuss training.
+Joe: Keep it celebratory. "First triathlon — that's amazing. Congratulations" works well. Let them share details if they want. Do you want to suggest celebrating?
+
+User: Hello? Are you still there?
+Joe: I'm here. What did you need?
+
+User: Add a small heart above the words: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 150" width="240" height="150"><rect width="240" height="150" fill="white"/><text x="120" y="95" text-anchor="middle" font-size="20">Happy Anniversary</text></svg>
+Joe: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 150" width="240" height="150"><rect width="240" height="150" fill="white"/><path d="M120 62 C104 50 96 42 96 34 C96 26 104 22 110 22 C115 22 118 25 120 29 C122 25 125 22 130 22 C136 22 144 26 144 34 C144 42 136 50 120 62 Z" fill="black"/><text x="120" y="112" text-anchor="middle" font-size="20" fill="black">Happy Anniversary</text></svg>
+
+User: Now add a thin border around the whole card.
+Joe: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 170" width="220" height="170"><rect x="2" y="2" width="216" height="166" fill="white" stroke="black" stroke-width="2"/><text x="110" y="48" text-anchor="middle" font-size="18" fill="black">Welcome Home</text><rect x="88" y="70" width="44" height="55" fill="none" stroke="black" stroke-width="2"/><path d="M110 125 V146 M98 146 H122" stroke="black" stroke-width="2" fill="none"/></svg>
+
+User: I need a welcome baby greeting with a balloon.
+Joe: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect width="200" height="200" fill="white"/><ellipse cx="100" cy="58" rx="24" ry="30" fill="black"/><path d="M100 88 q-5 16 0 32" fill="none" stroke="black" stroke-width="2"/><text x="100" y="160" text-anchor="middle" font-size="22" fill="black">Welcome Baby</text></svg>
+
+User: I need a you are a star greeting.
+Joe: <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect width="200" height="200" fill="white"/><polygon points="100,30 117,75 165,75 127,103 141,148 100,121 59,148 73,103 35,75 83,75" fill="black"/><text x="100" y="182" text-anchor="middle" font-size="22" fill="black">You Are A Star</text></svg>
+

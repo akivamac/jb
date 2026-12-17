@@ -26,8 +26,8 @@ from datetime import datetime
 from pathlib import Path
 
 DEFAULT_INTERVAL = 20.0
-DEFAULT_WARN_AVAILABLE_PCT = 15.0
-DEFAULT_CRIT_AVAILABLE_PCT = 8.0
+DEFAULT_WARN_AVAILABLE_PCT = 10.0
+DEFAULT_CRIT_AVAILABLE_PCT = 5.0
 DEFAULT_WARN_AVAILABLE_MB = 600.0
 DEFAULT_CRIT_AVAILABLE_MB = 300.0
 DEFAULT_WARN_SWAP_FREE_PCT = 10.0
@@ -623,6 +623,11 @@ def build_parser():
         help="exit nonzero (2 warning, 3 critical) when a threshold triggers",
     )
     parser.add_argument(
+        "--exit-on-critical",
+        action="store_true",
+        help="keep monitoring through warnings; exit only on critical (3)",
+    )
+    parser.add_argument(
         "--notify-command",
         default=DEFAULT_NOTIFY_COMMAND,
         help=f"Termux notification command (default: {DEFAULT_NOTIFY_COMMAND})",
@@ -746,6 +751,8 @@ def main(
                 file=stdout,
             )
 
+            if obs["level"] == "critical" and args.exit_on_critical:
+                return EXIT_CRITICAL
             if obs["level"] != "ok" and args.exit_on_warning:
                 return level_exit_code(obs["level"])
 

@@ -276,7 +276,15 @@ def _generation_review_state(expert):
                             info['verdicts'] += 1
             except OSError:
                 pass
+        info['sha256_matches'] = bool(
+            info['sha256'] and state['dirty_sha256'] and
+            info['sha256'].lower() == state['dirty_sha256'].lower()
+        )
         state[key] = info
+    primary = state['review']
+    state['merge_ready'] = bool(
+        primary['exists'] and primary['sha256_matches'] and primary['verdicts'] > 0
+    )
     ledger = _read_progress_ledger(expert)
     state['progress'] = ledger.get('briefs', {})
     return state

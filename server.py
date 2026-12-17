@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'training'))
 from tokenizer import Tokenizer
 from model import JoeBrain
 from router import RouterNet
+from routing import route_message as route_message_with_fallback
 
 DATA = os.path.join(os.path.dirname(__file__), 'data')
 CONFIG_PATH = os.path.join(DATA, 'experts.json')
@@ -276,37 +277,11 @@ EXPERT_NAMES = ['greeting', 'emotion', 'knowledge', 'coding', 'cot', 'python', '
 
 def route_message(msg):
     """Use router to predict which experts to use. Returns [(name, weight), ...]"""
-    ids = tok.encode(msg.lower())
-    if not ids:
-        return [('cot', 1.0)]
-    if len(ids) > 64:
-        ids = ids[:64]
-    probs = router.predict(ids)
-    if not np.all(np.isfinite(probs)):
-        probs = np.ones(len(probs)) / len(probs)
-    top_idx = probs.argsort()[::-1]
-
-    # Pick top-K: if top prob > 0.7, use 1; else blend top-2
-    top_prob = probs[top_idx[0]]
-    if top_prob > 0.7:
-        k = 1
-    elif probs[top_idx[1]] > 0.15:
-        k = 2
-    else:
-        k = 1
-
-    selected = []
-    for i in top_idx[:k]:
-        name = EXPERT_NAMES[i]
-        if name in experts:
-            selected.append((name, float(probs[i])))
-    if not selected:
-        selected = [('cot', 1.0)]
-
-    # Normalize weights with power-law: dominant expert leads
-    total_w = sum(w ** 2 for _, w in selected)
-    selected = [(n, (w ** 2) / total_w) for n, w in selected]
-    return selected
+    if router is None:
+        fallback = 'cot' if 'cot' in experts else next(iter(experts))
+        return [(fallback, 1.0)]
+    return route_message_with_fallback(
+        router, tok, msg, expert_names=EXPERT_NAMES, available=experts)
 
 class Handler(BaseHTTPRequestHandler):
 

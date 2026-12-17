@@ -1,14 +1,27 @@
 """
-Train the RouterNet classifier — v4.
-Uses actual expert training data + balanced augmentation.
+Train the RouterNet classifier — v5.
 
-By default, augmented examples from the last --recent-blocks raw User: messages
-at the end of each expert's training file (default 50) are selected first, up to
-RECENT_TARGET_SHARE of the class target and with a per-message cap of
-MAX_RECENT_SOURCE_SHARE of the target. Older examples fill the remainder to
-TARGET_PER_CLASS. Pass --recent-blocks 0 to disable recency priority.
+The default dataset is raw-first: real lowercased ``User:`` messages from each
+expert's training file are split (and cross-class exact duplicates resolved)
+before any augmentation. Each class targets TARGET_PER_CLASS unique examples,
+mostly raw messages plus a small share of clean, class-specific keyword
+augmentation (AUGMENT_TARGET_SHARE). Generic cross-class augmentation
+templates are no longer used; generated strings that collide with another
+class's raw or augmented strings are dropped.
+
+Recency priority is opt-in: pass --recent-blocks N to prioritize raw messages
+from the last N lines of each file. Mixed-intent rows combine greeting prefixes
+with real raw User: messages from each non-greeting expert and use soft labels
+(0.5 greeting + 0.5 other expert) so prompts like "hi, what is something?" can
+route to both experts. Control their count per non-greeting expert with
+--mixed-samples (default 100; 0 disables).
+
+The default train() split holds out RAW_VAL_FRAC of raw messages per class
+(before augmentation) and evaluates on them after training; pass
+--val-frac 0 to train on all raw messages.
 """
 import argparse
+import random
 import sys
 import os
 import numpy as np
@@ -22,11 +35,79 @@ EXPERT_DIR = os.path.join(os.path.dirname(__file__), '..', 'data', 'experts')
 ROUTER_PATH = os.path.join(os.path.dirname(__file__), '..', 'data', 'router', 'router.npz')
 SEQ_LEN = 64
 PAD_ID = -1  # explicit sentinel; token ID 0 is the real newline token
-TARGET_PER_CLASS = 300
-DEFAULT_RECENT_BLOCKS = 50
+TARGET_PER_CLASS = 1500
+DEFAULT_RECENT_BLOCKS = 0
 RECENT_TARGET_SHARE = 0.5
 MAX_RECENT_SOURCE_SHARE = 0.25
 MAX_EXAMPLE_LEN = 80
+DEFAULT_MIXED_SAMPLES_PER_EXPERT = 100
+DEFAULT_STEPS = 3000
+RAW_VAL_FRAC = 0.2
+AUGMENT_TARGET_SHARE = 0.1
+GREETING_PREFIXES = (
+    'hi, ', 'hi ', 'hi! ',
+    'hey, ', 'hey ', 'hey! ',
+    'hey joe, ', 'hey joe ',
+    'hello, ', 'hello ', 'hello! ',
+    'good morning, ', 'good afternoon, ', 'good evening, ',
+)
+
+# Generic fallback prompts for broad "what is ..." questions. They are
+# intentionally short and topic-free so the router learns to send unknown
+# content questions to knowledge instead of a random domain expert.
+GENERIC_KNOWLEDGE_FALLBACKS = (
+    'what is something',
+    'what is something?',
+    'what is that',
+    'what is that?',
+    'what is this',
+    'what is this?',
+    'what is it',
+    'what is it?',
+    'what is that thing',
+    'what is that thing?',
+    'what is this thing',
+    'what is this thing?',
+    'what are those',
+    'what are those?',
+    'what are these',
+    'what are these?',
+    "what's that",
+    "what's that?",
+    "what's this",
+    "what's this?",
+    "what's it",
+    "what's it?",
+    "what's something",
+    "what's something?",
+)
+
+# Targeted greeting+content probes. These complement real raw-message mixed
+# rows so generic questions do not collapse to pure greeting when prefixed.
+TARGETED_MIXED_PREFIXES = (
+    'hi, ', 'hey, ', 'hello, ', 'hello! ', 'hey joe, ',
+    'good morning, ', 'good afternoon, ', 'good evening, ',
+)
+
+GENERIC_MIXED_PROBES = (
+    ('knowledge', 'what is something?'),
+    ('knowledge', 'what is that?'),
+    ('knowledge', 'what is this?'),
+    ('knowledge', 'what is it?'),
+    ('knowledge', 'what is that thing?'),
+    ('knowledge', 'what is this thing?'),
+    ('knowledge', 'what are those?'),
+    ('knowledge', 'what are these?'),
+    ('reptiles', 'what are scales?'),
+    ('fish', 'what is a fish?'),
+    ('fish', 'how do fish breathe?'),
+    ('coding', 'how do i use git?'),
+    ('python', 'how do i use python?'),
+    ('cot', 'what is 2+2?'),
+    ('emotion', 'i feel sad'),
+    ('horse', 'what is a horse?'),
+    ('tree', 'what is a tree?'),
+)
 
 
 def load_expert_messages(expert):
@@ -50,6 +131,126 @@ def _dedupe_preserve_latest(messages):
     return kept
 
 
+def _normalize_raw_messages(messages):
+    out = []
+    for msg in messages or []:
+        msg = str(msg).strip().lower()
+        if msg:
+            out.append(msg)
+    return _dedupe_preserve_latest(out)
+
+
+def _resolve_raw_conflicts(raw_by_expert):
+    """Dedupe raw messages per class and resolve exact cross-class duplicates.
+
+    Later experts in EXPERTS are treated as more specific and keep an exact
+    duplicate (for example emotion over greeting, fish over knowledge, python
+    over coding). This prevents the same raw prompt from receiving two labels.
+    """
+    deduped = {
+        expert: _normalize_raw_messages(raw_by_expert.get(expert, ()))
+        for expert in EXPERTS
+    }
+    owner = {}
+    for expert in EXPERTS:
+        for msg in deduped[expert]:
+            owner[msg] = expert
+    return {
+        expert: [msg for msg in deduped[expert] if owner.get(msg) == expert]
+        for expert in EXPERTS
+    }
+
+
+def split_raw_messages(raw_by_expert, seed=42, val_frac=RAW_VAL_FRAC):
+    """Split conflict-resolved raw messages into train/val before augmentation.
+
+    Returns ``(train_by_expert, val_by_expert)``. The same seed produces the
+    same split, and the two sides have disjoint raw strings.
+    """
+    if val_frac < 0 or val_frac >= 1:
+        raise ValueError('val_frac must be in [0, 1)')
+    cleaned = _resolve_raw_conflicts(raw_by_expert)
+    rng = random.Random(seed)
+    train, val = {}, {}
+    for expert in EXPERTS:
+        msgs = list(cleaned.get(expert, []))
+        rng.shuffle(msgs)
+        n_val = int(round(len(msgs) * float(val_frac))) if val_frac else 0
+        if val_frac and msgs and n_val == 0:
+            n_val = 1
+        if n_val >= len(msgs):
+            n_val = max(0, len(msgs) - 1)
+        val[expert] = msgs[:n_val]
+        train[expert] = msgs[n_val:]
+    return train, val
+
+
+def _sample_unique(items, n, rng):
+    items = list(items)
+    n = int(n)
+    if n <= 0 or not items:
+        return []
+    if n >= len(items):
+        return items
+    idx = rng.choice(len(items), size=n, replace=False)
+    return [items[int(i)] for i in idx]
+
+
+def _select_raw_messages(raw, n, recent_blocks, rng):
+    """Pick n raw messages; when enabled, recent tail gets priority."""
+    if n <= 0 or not raw:
+        return []
+    raw = _dedupe_preserve_latest(raw)
+    recent_blocks = int(recent_blocks or 0)
+    if recent_blocks <= 0:
+        return _sample_unique(raw, n, rng)
+    tail = _dedupe_preserve_latest(raw[-recent_blocks:])
+    older = raw[:-recent_blocks]
+    tail_quota = min(len(tail), max(1, int(round(n * RECENT_TARGET_SHARE))))
+    chosen = _sample_unique(tail, tail_quota, rng)
+    chosen_set = set(chosen)
+    remaining = n - len(chosen)
+    if remaining > 0:
+        older_unique = [m for m in _dedupe_preserve_latest(older)
+                        if m not in chosen_set]
+        picks = _sample_unique(older_unique, remaining, rng)
+        chosen.extend(picks)
+        chosen_set.update(picks)
+    if len(chosen) < n:
+        rest = [m for m in tail if m not in chosen_set]
+        chosen.extend(_sample_unique(rest, n - len(chosen), rng))
+    return chosen
+
+
+def evaluate_model_raw(model, tokenizer, raw_by_expert, per_class=None, seed=0):
+    """Evaluate top-1 accuracy on raw messages (optionally sampled per class)."""
+    rng = random.Random(seed)
+    total = correct = 0
+    confusion = {}
+    per = {}
+    for expert in EXPERTS:
+        msgs = list(raw_by_expert.get(expert, ()))
+        if per_class and len(msgs) > per_class:
+            msgs = rng.sample(msgs, per_class)
+        for msg in msgs:
+            ids = tokenizer.encode(msg)[:SEQ_LEN]
+            if not ids:
+                continue
+            probs = model.predict(ids)
+            pred = EXPERTS[int(np.argmax(probs))]
+            confusion[(expert, pred)] = confusion.get((expert, pred), 0) + 1
+            per[expert] = per.get(expert, 0) + 1
+            total += 1
+            correct += pred == expert
+    return {
+        'correct': correct,
+        'total': total,
+        'accuracy': (correct / total) if total else 0.0,
+        'confusion': confusion,
+        'per_class_total': per,
+    }
+
+
 def _valid_augmentations(msg, expert, augment_fn):
     out = set()
     for a in augment_fn(msg, expert):
@@ -69,7 +270,10 @@ def select_examples_for_class(raw_messages, expert, recent_blocks, rng,
     The last ``recent_blocks`` raw messages are the "recent tail": augmented
     examples derived from them are chosen first (up to a share of the class
     quota and a per-source cap), then older examples fill the rest. With
-    ``recent_blocks <= 0`` all messages are treated identically.
+    ``recent_blocks <= 0`` (the default) all messages are treated identically:
+    raw messages are deduplicated and the unique valid augmentations are
+    sampled uniformly at random without replacement, so duplicate source
+    messages do not inflate their weight.
     """
     if augment_fn is None:
         augment_fn = augment
@@ -171,184 +375,388 @@ def parse_args(argv=None):
         type=int,
         default=DEFAULT_RECENT_BLOCKS,
         help=(
-            'Prioritize augmented examples from the last N raw User: messages '
-            'of each expert train file, capped per class and per source message '
+            'Prioritize raw User: messages from the last N lines of each expert '
+            'train file (up to RECENT_TARGET_SHARE of the class target) '
             f'(default: {DEFAULT_RECENT_BLOCKS}; 0 disables recency priority).'
         ),
+    )
+    parser.add_argument(
+        '--mixed-samples',
+        type=int,
+        default=DEFAULT_MIXED_SAMPLES_PER_EXPERT,
+        help=(
+            'Mixed-intent rows per non-greeting expert, built from a greeting '
+            'prefix plus a real raw User: message from that expert and labeled '
+            '0.5 greeting + 0.5 expert '
+            f'(default: {DEFAULT_MIXED_SAMPLES_PER_EXPERT}; 0 disables).'
+        ),
+    )
+    parser.add_argument(
+        '--steps',
+        type=int,
+        default=DEFAULT_STEPS,
+        help=f'Training steps (default: {DEFAULT_STEPS}).',
+    )
+    parser.add_argument(
+        '--target-per-class',
+        type=int,
+        default=TARGET_PER_CLASS,
+        help=(
+            'Target label mass per expert (single-label plus mixed soft-label '
+            f'mass; default: {TARGET_PER_CLASS}).'
+        ),
+    )
+    parser.add_argument(
+        '--val-frac',
+        type=float,
+        default=RAW_VAL_FRAC,
+        help=(
+            'Fraction of raw messages held out per expert before augmentation '
+            f'for validation (default: {RAW_VAL_FRAC}; 0 disables).'
+        ),
+    )
+    parser.add_argument(
+        '--init-from',
+        default=None,
+        help='Optional router checkpoint to warm-start from (Adam state is reset).',
+    )
+    parser.add_argument(
+        '--lr',
+        type=float,
+        default=1e-3,
+        help='Adam learning rate (default: 1e-3).',
+    )
+    parser.add_argument(
+        '--weight-decay',
+        type=float,
+        default=1e-4,
+        help='L2 weight decay on weights/embeddings (default: 1e-4).',
+    )
+    parser.add_argument(
+        '--label-smoothing',
+        type=float,
+        default=0.0,
+        help='Optional label smoothing epsilon in [0, 1) (default: 0).',
     )
     args = parser.parse_args(argv)
     if args.recent_blocks < 0:
         parser.error('--recent-blocks must be >= 0')
+    if args.mixed_samples < 0:
+        parser.error('--mixed-samples must be >= 0')
+    if args.steps < 1:
+        parser.error('--steps must be >= 1')
+    if args.target_per_class < 1:
+        parser.error('--target-per-class must be >= 1')
+    if not (0 <= args.val_frac < 1):
+        parser.error('--val-frac must be in [0, 1)')
+    if args.lr <= 0:
+        parser.error('--lr must be > 0')
+    if args.weight_decay < 0:
+        parser.error('--weight-decay must be >= 0')
+    if not (0 <= args.label_smoothing < 1):
+        parser.error('--label-smoothing must be in [0, 1)')
     return args
 
 
+_KEYWORD_AUGMENTATIONS = {
+    'greeting': ((), ()),
+    'emotion': (
+        ('sad', 'happy', 'angry', 'anxious', 'stressed', 'lonely', 'tired',
+         'overwhelmed', 'grief', 'afraid', 'excited', 'frustrated', 'guilty',
+         'ashamed', 'proud', 'nervous', 'confused', 'burned out',
+         'heartbroken'),
+        ('i feel {k}', 'i am {k}', 'i am feeling {k}', 'i feel so {k}',
+         'feeling {k} today'),
+    ),
+    'knowledge': (
+        ('gravity', 'photosynthesis', 'electricity', 'evolution', 'climate',
+         'volcano', 'ecosystem', 'democracy', 'ancient history', 'black hole',
+         'solar system', 'human body', 'chemical reaction', 'plate tectonics',
+         'magnetism', 'genetics', 'economics', 'glacier', 'desert',
+         'the ocean', 'the atmosphere'),
+        ('what is {k}', 'what causes {k}', 'why does {k} happen',
+         'explain {k}', 'tell me about {k}'),
+    ),
+    'coding': (
+        ('api', 'sql', 'git', 'database', 'algorithm', 'debugger', 'compiler',
+         'function', 'variable', 'loop', 'array', 'dictionary', 'server',
+         'http', 'regex', 'cache', 'thread', 'authentication', 'encryption',
+         'deployment', 'unit test'),
+        ('how do i use {k}', 'how do i debug {k}',
+         'write code for {k}', 'explain {k} in programming'),
+    ),
+    'cot': ((), ()),
+    'python': (
+        ('python', 'pip', 'venv', 'pytest', 'pandas', 'numpy', 'asyncio',
+         'dataclass', 'decorator', 'generator', 'iterator', 'list comprehension',
+         'type hint', 'lambda', 'exception', 'coroutine', 'module', 'package',
+         'dictionary', 'set'),
+        ('how do i use {k} in python', 'what is {k} in python', 'python {k}',
+         'explain {k} in python', 'write a python example using {k}'),
+    ),
+    'horse': (
+        ('horse', 'pony', 'foal', 'mare', 'stallion', 'hoof', 'canter', 'trot',
+         'gallop', 'saddle', 'tack', 'hay', 'stable', 'colic', 'thoroughbred',
+         'arabian', 'withers'),
+        ('how do i care for a {k}', 'my horse {k}', 'horse {k}'),
+    ),
+    'fish': (
+        ('fish', 'goldfish', 'betta', 'guppy', 'cichlid', 'angelfish', 'tetra',
+         'aquarium', 'gills', 'fins', 'tank', 'salmon', 'trout',
+         'bass', 'cod', 'shark', 'eel', 'reef', 'koi'),
+        ('how do i care for a {k}', 'my {k} is sick', 'fish {k}'),
+    ),
+    'reptiles': (
+        ('reptile', 'snake', 'lizard', 'gecko', 'turtle', 'tortoise',
+         'chameleon', 'bearded dragon', 'iguana', 'python', 'boa', 'terrarium',
+         'scales', 'shedding', 'basking', 'crocodile', 'alligator'),
+        ('how do i care for a {k}', 'my {k} is sick', 'reptile {k}'),
+    ),
+    'tree': (
+        ('tree', 'oak', 'maple', 'pine', 'birch', 'willow', 'sequoia',
+         'redwood', 'leaves', 'roots', 'trunk', 'bark', 'sap', 'acorn',
+         'conifer', 'forest', 'pruning', 'mulch'),
+        ('how do i plant a {k}', 'my {k} tree is dying', 'tree {k}'),
+    ),
+}
+
+
+def class_keyword_augmentations(expert):
+    """Return clean, class-specific keyword prompts (never generic topics)."""
+    keywords, patterns = _KEYWORD_AUGMENTATIONS.get(expert, ((), ()))
+    out = set()
+    for kw in keywords:
+        for pattern in patterns:
+            candidate = pattern.format(k=kw).strip().lower()
+            if candidate and len(candidate) < MAX_EXAMPLE_LEN:
+                out.add(candidate)
+    if expert == 'knowledge':
+        for candidate in GENERIC_KNOWLEDGE_FALLBACKS:
+            candidate = candidate.strip().lower()
+            if candidate and len(candidate) < MAX_EXAMPLE_LEN:
+                out.add(candidate)
+    return sorted(out)
+
+
 def augment(msg, expert):
-    msgs = set()
-    low = msg.lower()
-
-    if expert == 'greeting':
-        names = ['', ' joe', ' monkey']
-        base = low.replace('joe', '').replace('monkey', '').strip()
-        suffixes = ['', ' how are you', ' whats up', ' how is it going',
-                     ' how have you been', ' whats new', ' how are things',
-                     ' nice to see you', ' long time no see',
-                     ' how are you doing', ' good to see you']
-        for n in names:
-            for s in suffixes:
-                for p in ['', 'hey ', 'hi ', 'hello ', 'good morning ']:
-                    c = f'{p}{base}{n}{s}'.strip()
-                    if c and len(c) < 55:
-                        msgs.add(c)
-
-    elif expert == 'emotion':
-        feelings = [
-            'i feel {x}', 'i am feeling {x}', 'i am {x}',
-            'ive been feeling {x}', 'feeling {x} today',
-            'i feel so {x}', 'i feel very {x}', 'today i feel {x}',
-            'i am kind of {x}', 'a bit {x}', 'really {x}',
-        ]
-        base = low.replace('i am ', '').replace('i feel ', '').replace('i am feeling ', '').strip()
-        for f in feelings:
-            msgs.add(f.format(x=base))
-        for f in ['hey joe i feel {x}', 'hello joe i am {x}', 'joe i feel {x}',
-                   'feeling {x} joe', 'good morning i feel {x}']:
-            msgs.add(f.format(x=base))
-
-    elif expert == 'knowledge':
-        topic = low.replace('what is ', '').replace('what are ', '').replace('how does ', '').strip()
-        patterns = [
-            'what is {t}', 'what are {t}', 'tell me about {t}',
-            'explain {t}', 'how does {t} work', 'what do you know about {t}',
-            'can you tell me about {t}', 'teach me about {t}',
-        ]
-        for p in patterns:
-            msgs.add(p.format(t=topic))
-
-    elif expert == 'coding':
-        topic = low.replace('what is ', '').replace('what are ', '').replace('how do i ', '').strip()
-        patterns = [
-            'what is a {t}', 'what is an {t}', 'what are {t}',
-            'explain {t}', 'how do i use {t}', 'tell me about {t}',
-            'how does {t} work', 'help me with {t}',
-            'code a {t}', 'write a {t}', 'build a {t}', 'create a {t}',
-        ]
-        for p in patterns:
-            msgs.add(p.format(t=topic))
-
-    elif expert == 'cot':
-        import re
-        nums = re.findall(r'\d+', low)
-        if nums:
-            n1, n2 = nums[0], nums[1] if len(nums) > 1 else '0'
-            patterns = [
-                'what is {n1} + {n2}', 'what is {n1} - {n2}',
-                'what is {n1} * {n2}', 'what is {n1} / {n2}',
-                '{n1} plus {n2}', '{n1} times {n2}',
-                '{n1} minus {n2}', '{n1} divided by {n2}',
-                'calculate {n1} + {n2}', 'compute {n1} * {n2}',
-            ]
-            for p in patterns:
-                msgs.add(p.format(n1=n1, n2=n2))
-
-    elif expert == 'python':
-        topic = low.replace('what is a ', '').replace('what is an ', '').replace('how do i ', '').replace(' in python', '').strip()
-        patterns = [
-            'what is a {t} in python', 'what is an {t} in python',
-            'how do i use {t} in python', 'explain {t} in python',
-            'python {t}', 'tell me about {t} in python',
-            'what is {t} in python', 'teach me about {t} in python',
-        ]
-        for p in patterns:
-            msgs.add(p.format(t=topic))
-
-    elif expert == 'horse':
-        topic = low.replace('what is ', '').replace('how do ', '').replace('how does a ', '').replace(' how ', '').strip()
-        patterns = [
-            'what is a {t}', 'tell me about {t}',
-            'how do horses {t}', 'how does a horse {t}',
-            'explain {t}', 'my horse {t}', 'my horse is {t}',
-            'horse {t}', 'teach me about {t}',
-        ]
-        for p in patterns:
-            msgs.add(p.format(t=topic))
-
-    elif expert == 'fish':
-        topic = low.replace('what is a ', '').replace('what is an ', '').replace('what are ', '').replace('how do ', '').strip()
-        patterns = [
-            'what is a {t} fish', 'what is an {t}',
-            'what are {t}', 'tell me about {t}',
-            'how do fish {t}', 'how do {t}',
-            'explain {t}', 'my fish {t}', 'my fish is {t}',
-            'fish {t}', 'what do {t} eat', 'how big do {t} get',
-            'aquarium {t}', 'how to care for {t}',
-        ]
-        for p in patterns:
-            msgs.add(p.format(t=topic))
-        for kw in ['goldfish', 'betta', 'cichlid', 'angelfish', 'guppy', 'tetra',
-                   'aquarium', 'gills', 'fins', 'spines', 'tank', 'water']:
-            for p in ['what is a {kw}', 'what is an {kw}', 'tell me about {kw}',
-                      'how do i care for {kw}', 'my {kw} is sick',
-                      'how do fish use {kw}', 'explain {kw}']:
-                msgs.add(p.format(kw=kw))
-
-    elif expert == 'reptiles':
-        topic = low.replace('what is a ', '').replace('what is an ', '').replace('what are ', '').replace('how do ', '').strip()
-        patterns = [
-            'what is a {t}', 'what is an {t}',
-            'what are {t}', 'tell me about {t}',
-            'explain {t}', 'my snake {t}', 'my lizard {t}',
-            'how do i care for {t}', 'how to care for {t}',
-            'reptile {t}', 'snake {t}', 'lizard {t}', 'turtle {t}',
-        ]
-        for p in patterns:
-            msgs.add(p.format(t=topic))
-        for kw in ['bearded dragon', 'gecko', 'snake', 'lizard', 'turtle', 'tortoise',
-                   'chameleon', 'python', 'viper', 'rattlesnake', 'terrarium', 'scales']:
-            for p in ['what is a {kw}', 'what is an {kw}', 'tell me about {kw}',
-                      'how do i care for {kw}', 'my {kw} is sick',
-                      'explain {kw}', 'how do reptiles {t}']:
-                msgs.add(p.format(kw=kw, t=topic))
-
-    elif expert == 'tree':
-        topic = low.replace('what is a ', '').replace('what is an ', '').replace('what are ', '').replace('how do ', '').strip()
-        patterns = [
-            'what is a {t}', 'what is an {t}',
-            'what are {t} trees', 'tell me about {t}',
-            'explain {t}', 'how do i plant {t}',
-            'how to grow {t}', 'my {t} tree', 'my {t} tree is dying',
-            'tree {t}', 'oak tree {t}', 'maple {t}', 'pine {t}',
-        ]
-        for p in patterns:
-            msgs.add(p.format(t=topic))
-        for kw in ['oak', 'maple', 'pine', 'baobab', 'sequoia', 'birch', 'willow',
-                   'redwood', 'sap', 'roots', 'trunk', 'leaves', 'photosynthesis',
-                   'acorn', 'conifer']:
-            for p in ['what is a {kw} tree', 'what is {kw} sap', 'tell me about {kw}',
-                      'how do i plant {kw}', 'why are {kw} leaves', 'explain {kw}']:
-                msgs.add(p.format(kw=kw))
-
-    msgs.add(low)
-    return list(msgs)
+    """Return the raw message plus clean, class-specific keyword prompts."""
+    low = (msg or '').strip().lower()
+    msgs = set(class_keyword_augmentations(expert))
+    if low:
+        msgs.add(low)
+    return sorted(msgs)
 
 
-def build_dataset(tokenizer, recent_blocks=DEFAULT_RECENT_BLOCKS, seed=42):
-    np.random.seed(seed)
-    rng = np.random
+def build_mixed_examples(raw_by_expert, samples_per_expert, rng,
+                         prefixes=GREETING_PREFIXES):
+    """Build deterministic mixed-intent prompts from real raw User messages.
+
+    For each non-greeting expert, combine randomly chosen greeting prefixes
+    with that expert's existing (deduplicated) raw User messages. Returns
+    ``(prompt, other_expert_index)`` pairs; the caller adds the 0.5 greeting +
+    0.5 other-expert soft label. No expert content is invented here; generic
+    targeted probes are added by ``build_targeted_mixed_examples()``.
+    """
+    n = int(samples_per_expert or 0)
+    if n <= 0 or not prefixes:
+        return []
+    mixed = []
+    seen_prompts = set()
+    for other_idx, expert in enumerate(EXPERTS):
+        if expert == 'greeting':
+            continue
+        seen_msgs = set()
+        msgs = []
+        for msg in raw_by_expert.get(expert, []):
+            msg = (msg or '').strip().lower()
+            if msg and msg not in seen_msgs:
+                seen_msgs.add(msg)
+                msgs.append(msg)
+        if not msgs:
+            continue
+        candidates = []
+        for msg in msgs:
+            for prefix in prefixes:
+                prompt = f"{prefix}{msg}".strip()
+                if prompt and prompt not in seen_prompts:
+                    seen_prompts.add(prompt)
+                    candidates.append(prompt)
+        order = rng.permutation(len(candidates))
+        for pos in order[:n]:
+            mixed.append((candidates[int(pos)], other_idx))
+    return mixed
+
+
+def _question_variants(prompt):
+    """Return the prompt and a no-trailing-punctuation variant."""
+    prompt = (prompt or '').strip().lower()
+    if not prompt:
+        return ()
+    base = prompt.rstrip('?!.')
+    if base and base != prompt:
+        return (prompt, base)
+    return (prompt,)
+
+
+def build_targeted_mixed_examples(prefixes=TARGETED_MIXED_PREFIXES,
+                                  probes=GENERIC_MIXED_PROBES):
+    """Build deterministic greeting + generic-content mixed probes.
+
+    These small, topic-free probes teach the router that a greeting prefix
+    followed by a content question (for example "hi, what is something?")
+    should keep both greeting and the content expert, even when the content
+    wording was not seen verbatim in the raw corpus.
+    """
+    mixed = []
+    seen = set()
+    for expert, question in probes:
+        if expert not in EXPERTS or expert == 'greeting':
+            continue
+        other_idx = EXPERTS.index(expert)
+        for prefix in prefixes:
+            for variant in _question_variants(question):
+                prompt = f"{prefix}{variant}".strip()
+                if not prompt or prompt in seen:
+                    continue
+                seen.add(prompt)
+                mixed.append((prompt, other_idx))
+    return mixed
+
+
+def build_dataset(tokenizer, recent_blocks=DEFAULT_RECENT_BLOCKS, seed=42,
+                  mixed_samples=DEFAULT_MIXED_SAMPLES_PER_EXPERT,
+                  target_per_class=TARGET_PER_CLASS,
+                  raw_by_expert=None,
+                  augment_share=AUGMENT_TARGET_SHARE,
+                  augment_fn=None, exclude_messages=None):
+    """Build a raw-first, class-balanced router dataset.
+
+    Raw messages are deduplicated and cross-class exact duplicates are resolved
+    before augmentation. Augmented strings that collide across classes (or with
+    another class's raw message) are dropped. Keyword augmentation supplies a
+    small AUGMENT_TARGET_SHARE of each class target; the rest is real raw User:
+    messages. Mixed greeting+expert rows use soft labels as before, and
+    targeted greeting + generic content probes are merged in when
+    ``mixed_samples > 0``.
+    """
+    if augment_fn is None:
+        augment_fn = augment
+    exclude = set(exclude_messages or ())
+    rng = np.random.RandomState(seed)
+    if raw_by_expert is None:
+        raw_by_expert = {expert: load_expert_messages(expert) for expert in EXPERTS}
+    cleaned = _resolve_raw_conflicts(raw_by_expert)
+    if exclude:
+        cleaned = {
+            expert: [m for m in cleaned.get(expert, []) if m not in exclude]
+            for expert in EXPERTS
+        }
+
+    raw_sets = {}
+    aug_sets = {}
+    for expert in EXPERTS:
+        raw = cleaned.get(expert, [])
+        raw_sets[expert] = set(raw)
+        aug = set()
+        for msg in raw:
+            aug.update(_valid_augmentations(msg, expert, augment_fn))
+        aug_sets[expert] = aug - raw_sets[expert] - exclude
+
+    # Drop generated strings that conflict with another class's raw message or
+    # that are generated by more than one class.
+    raw_owner = {msg: expert for expert in EXPERTS for msg in raw_sets[expert]}
+    aug_owners = {}
+    for expert in EXPERTS:
+        for msg in aug_sets[expert]:
+            aug_owners.setdefault(msg, []).append(expert)
+    for expert in EXPERTS:
+        aug_sets[expert] = {
+            msg for msg in aug_sets[expert]
+            if raw_owner.get(msg, expert) == expert and len(aug_owners[msg]) == 1
+        }
+
+    greeting_idx = EXPERTS.index('greeting')
+    if int(mixed_samples or 0) > 0:
+        raw_mixed = build_mixed_examples(cleaned, mixed_samples, rng)
+        targeted_mixed = build_targeted_mixed_examples()
+        mixed = []
+        seen_mixed_prompts = set()
+        for item in raw_mixed + targeted_mixed:
+            if item[0] not in seen_mixed_prompts:
+                seen_mixed_prompts.add(item[0])
+                mixed.append(item)
+    else:
+        mixed = []
+    mixed = [(msg, other_idx) for msg, other_idx in mixed
+             if msg not in raw_owner and msg not in exclude]
+    mixed_mass = [0.0] * len(EXPERTS)
+    for _, other_idx in mixed:
+        mixed_mass[greeting_idx] += 0.5
+        mixed_mass[other_idx] += 0.5
+
     by_class = {i: [] for i in range(len(EXPERTS))}
-
     for i, expert in enumerate(EXPERTS):
-        raw = load_expert_messages(expert)
+        raw = cleaned.get(expert, [])
+        target = int(target_per_class)
+        if target <= 0:
+            by_class[i] = []
+            continue
+        # Keep total label mass (single-label + mixed soft-label mass) balanced
+        # across experts, so mixed greeting+expert rows do not make greeting
+        # dominate the class distribution.
+        single_target = max(1, int(round(target - mixed_mass[i])))
         recent_count = min(len(raw), max(0, int(recent_blocks))) if recent_blocks else 0
         print(f"  {expert}: {len(raw)} raw messages (recent tail: {recent_count})")
-        by_class[i] = select_examples_for_class(
-            raw, expert, recent_blocks, rng, augment_fn=augment)
+        aug_pool = sorted(aug_sets[expert])
+        n_aug = int(round(single_target * float(augment_share or 0.0)))
+        n_aug = max(0, min(n_aug, len(aug_pool)))
+        n_raw = min(single_target - n_aug, len(raw))
+        chosen_raw = _select_raw_messages(raw, n_raw, recent_blocks, rng)
+        needed_aug = max(0, single_target - len(chosen_raw))
+        n_aug = max(n_aug, needed_aug)
+        n_aug = min(n_aug, len(aug_pool))
+        if n_aug > 0 and expert == 'knowledge':
+            fallback_set = set(GENERIC_KNOWLEDGE_FALLBACKS)
+            priority = [m for m in aug_pool if m in fallback_set]
+            if priority:
+                priority = _sample_unique(priority, n_aug, rng)
+                priority_set = set(priority)
+                rest_pool = [m for m in aug_pool if m not in priority_set]
+                chosen_aug = priority + _sample_unique(
+                    rest_pool, n_aug - len(priority), rng)
+            else:
+                chosen_aug = _sample_unique(aug_pool, n_aug, rng)
+        else:
+            chosen_aug = _sample_unique(aug_pool, n_aug, rng)
+        examples = list(dict.fromkeys(chosen_raw + chosen_aug))
+        by_class[i] = examples
+        raw_count = sum(1 for m in examples if m in raw_sets[expert])
+        print(f"    selected single target={single_target}: raw={raw_count}, "
+              f"augmented={len(examples)-raw_count}")
 
     all_examples = []
     for i in range(len(EXPERTS)):
         for m in sorted(by_class[i]):
-            all_examples.append((m, i))
+            label = np.zeros(len(EXPERTS), dtype=np.float32)
+            label[i] = 1.0
+            all_examples.append((m, label))
 
-    np.random.shuffle(all_examples)
+    known_single = {m for i in range(len(EXPERTS)) for m in by_class[i]}
+    seen_mixed = set()
+    kept_mixed = []
+    for msg, other_idx in mixed:
+        if msg in seen_mixed or msg in known_single:
+            continue
+        seen_mixed.add(msg)
+        kept_mixed.append((msg, other_idx))
+        label = np.zeros(len(EXPERTS), dtype=np.float32)
+        label[greeting_idx] = 0.5
+        label[other_idx] = 0.5
+        all_examples.append((msg, label))
+    mixed = kept_mixed
+
+    order = rng.permutation(len(all_examples))
+    all_examples = [all_examples[int(i)] for i in order]
 
     X, Y = [], []
     for msg, label in all_examples:
@@ -359,17 +767,15 @@ def build_dataset(tokenizer, recent_blocks=DEFAULT_RECENT_BLOCKS, seed=42):
             ids = ids[:SEQ_LEN]
         padded = ids + [PAD_ID] * (SEQ_LEN - len(ids))
         X.append(padded)
-        onehot = np.zeros(len(EXPERTS), dtype=np.float32)
-        onehot[label] = 1.0
-        Y.append(onehot)
+        Y.append(label)
 
     X = np.array(X, dtype=np.int32)
     Y = np.array(Y, dtype=np.float32)
 
-    print(f"\nTotal: {len(X)} examples")
+    print(f"\nTotal: {len(X)} examples (mixed-intent: {len(mixed)})")
     for i, name in enumerate(EXPERTS):
-        count = int(Y[:, i].sum())
-        print(f"  {name:10s}: {count}")
+        count = Y[:, i].sum()
+        print(f"  {name:10s}: {count:g}")
 
     return X, Y
 
@@ -380,31 +786,58 @@ def softmax(x):
     return e / e.sum()
 
 
-def train(recent_blocks=DEFAULT_RECENT_BLOCKS):
+def train(recent_blocks=DEFAULT_RECENT_BLOCKS,
+          mixed_samples=DEFAULT_MIXED_SAMPLES_PER_EXPERT,
+          steps=DEFAULT_STEPS,
+          target_per_class=TARGET_PER_CLASS,
+          val_frac=RAW_VAL_FRAC,
+          seed=42,
+          init_from=None,
+          lr=1e-3,
+          wd=1e-4,
+          label_smoothing=0.0):
     tokenizer = Tokenizer()
     tokenizer.load(os.path.join(os.path.dirname(__file__), '..', 'data', 'tokenizer.json'))
 
-    X, Y = build_dataset(tokenizer, recent_blocks=recent_blocks)
-    n = X.shape[0]
+    raw_all = {expert: load_expert_messages(expert) for expert in EXPERTS}
+    raw_train, raw_val = split_raw_messages(raw_all, seed=seed, val_frac=val_frac)
+    print(f"Raw split: train={sum(len(v) for v in raw_train.values())}, "
+          f"held-out val={sum(len(v) for v in raw_val.values())} (val_frac={val_frac})")
+    val_exclude = {m for msgs in raw_val.values() for m in msgs}
+    X, Y = build_dataset(tokenizer, recent_blocks=recent_blocks,
+                         mixed_samples=mixed_samples, seed=seed,
+                         target_per_class=target_per_class,
+                         raw_by_expert=raw_train,
+                         exclude_messages=val_exclude)
+    X_train, Y_train = X, Y
+    print(f"Train: {len(X_train)}, held-out raw val: "
+          f"{sum(len(v) for v in raw_val.values())}")
 
-    split = int(n * 0.85)
-    perm = np.random.permutation(n)
-    X_train, Y_train = X[perm[:split]], Y[perm[:split]]
-    X_val, Y_val = X[perm[split:]], Y[perm[split:]]
-    print(f"Train: {len(X_train)}, Val: {len(X_val)}")
-
-    model = RouterNet(vocab_size=2000, embed_dim=128, n_experts=len(EXPERTS), seq_len=SEQ_LEN, pad_id=PAD_ID)
+    np.random.seed(seed)
+    if init_from:
+        model = RouterNet.load(init_from)
+        if model.N != len(EXPERTS) or model.T != SEQ_LEN:
+            raise ValueError(
+                f"init checkpoint {init_from} has incompatible shape "
+                f"N={model.N}, T={model.T}")
+        model.t = 0
+        for name in model.m:
+            model.m[name] = np.zeros_like(model.m[name])
+            model.v[name] = np.zeros_like(model.v[name])
+        print(f"Initialized from {init_from}")
+    else:
+        model = RouterNet(vocab_size=2000, embed_dim=128, n_experts=len(EXPERTS), seq_len=SEQ_LEN, pad_id=PAD_ID)
     print(f"Router params: {model.count_params():,}")
 
-    lr = 1e-3
-    wd = 1e-4
     batch_size = 32
-    steps = 3000
+    batch_rng = np.random.RandomState(seed)
+    n_classes = len(EXPERTS)
 
-    print(f"\nTraining {steps} steps, lr={lr}, batch={batch_size}\n")
+    print(f"\nTraining {steps} steps, lr={lr}, wd={wd}, "
+          f"label_smoothing={label_smoothing}, batch={batch_size}\n")
 
     for step in range(1, steps + 1):
-        idx = np.random.randint(0, len(X_train), size=batch_size)
+        idx = batch_rng.randint(0, len(X_train), size=batch_size)
         x_batch = X_train[idx]
         y_batch = Y_train[idx]
 
@@ -414,10 +847,14 @@ def train(recent_blocks=DEFAULT_RECENT_BLOCKS):
         for i in range(batch_size):
             logits = model.forward(x_batch[i])
             probs = softmax(logits)
-            loss = -np.sum(y_batch[i] * np.log(probs + 1e-8))
+            target = y_batch[i]
+            if label_smoothing:
+                target = (target * (1.0 - label_smoothing)
+                          + label_smoothing / n_classes)
+            loss = -np.sum(target * np.log(probs + 1e-8))
             total_loss += loss
 
-            d_logits = probs - y_batch[i]
+            d_logits = probs - target
 
             # Backward
             T = len(x_batch[i])
@@ -539,19 +976,30 @@ def train(recent_blocks=DEFAULT_RECENT_BLOCKS):
         if step % 500 == 0:
             avg_loss = total_loss / batch_size
             n_sample = min(100, len(X_train))
-            sample_idx = np.random.choice(len(X_train), n_sample, replace=False)
+            sample_idx = batch_rng.choice(len(X_train), n_sample, replace=False)
             train_correct = sum(1 for i in sample_idx if np.argmax(model.forward(X_train[i])) == np.argmax(Y_train[i]))
-            n_val = min(100, len(X_val))
-            val_idx = np.random.choice(len(X_val), n_val, replace=False)
-            val_correct = sum(1 for i in val_idx if np.argmax(model.forward(X_val[i])) == np.argmax(Y_val[i]))
-            print(f"  step {step:5d}/{steps} | loss {avg_loss:.4f} | train {train_correct/n_sample:.1%} | val {val_correct/n_val:.1%}")
+            msg = f"  step {step:5d}/{steps} | loss {avg_loss:.4f} | train {train_correct/n_sample:.1%}"
+            if any(raw_val.values()):
+                val_result = evaluate_model_raw(model, tokenizer, raw_val,
+                                                per_class=50, seed=seed)
+                msg += f" | raw_val {val_result['accuracy']:.1%}"
+            print(msg, flush=True)
             lr *= 0.95
 
     os.makedirs(os.path.dirname(ROUTER_PATH), exist_ok=True)
     model.save(ROUTER_PATH)
     print(f"\nSaved to {ROUTER_PATH}")
+    if any(raw_val.values()):
+        val_result = evaluate_model_raw(model, tokenizer, raw_val,
+                                        per_class=80, seed=seed)
+        print(f"Held-out raw accuracy (80/class): "
+              f"{val_result['correct']}/{val_result['total']} = "
+              f"{val_result['accuracy']:.1%}")
 
 
 if __name__ == '__main__':
     args = parse_args()
-    train(recent_blocks=args.recent_blocks)
+    train(recent_blocks=args.recent_blocks, mixed_samples=args.mixed_samples,
+          steps=args.steps, target_per_class=args.target_per_class,
+          val_frac=args.val_frac, init_from=args.init_from, lr=args.lr,
+          wd=args.weight_decay, label_smoothing=args.label_smoothing)

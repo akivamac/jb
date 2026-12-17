@@ -1,4 +1,4 @@
-import io
+import hashlib
 import json
 import os
 import tempfile
@@ -59,6 +59,23 @@ class GenerationDashboardTests(unittest.TestCase):
         self.assertTrue(state["dirty_exists"])
         self.assertEqual(state["dirty_pairs"], 1)
         self.assertFalse(state["review_exists"])
+
+    def test_review_sha_match_and_merge_ready(self):
+        dirty = os.path.join(self.mod.DATA, "experts", "coding", "dirty-data.txt")
+        with open(dirty, "rb") as f:
+            digest = hashlib.sha256(f.read()).hexdigest()
+        review = os.path.join(self.mod.DATA, "experts", "coding", "dirty-data.review.txt")
+        with open(review, "w", encoding="utf-8") as f:
+            f.write(f"Reviewer: test-agent\nSHA256: {digest}\n0:ACCEPT\n")
+        state = self.mod._generation_review_state("coding")
+        self.assertTrue(state["review"]["sha256_matches"])
+        self.assertTrue(state["merge_ready"])
+
+        with open(review, "w", encoding="utf-8") as f:
+            f.write("Reviewer: test-agent\nSHA256: " + "0" * 64 + "\n0:ACCEPT\n")
+        state = self.mod._generation_review_state("coding")
+        self.assertFalse(state["review"]["sha256_matches"])
+        self.assertFalse(state["merge_ready"])
 
     def test_start_rejects_bad_inputs(self):
         job, err = self.mod._start_generation_job({"expert": "coding", "briefs": []})

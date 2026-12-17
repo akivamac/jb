@@ -22,11 +22,11 @@ python3 resource_watch.py --poll-count 3 --no-log --no-notify
 ```
 - Polls `/proc/meminfo`, `/proc/stat` (falls back to per-task stats when denied; CPU source shown as `proc-pids`), and top 3 RSS processes. Defaults: interval `20s`, JSONL log `~/.resource_watch.log`, top limit `3`.
 - Default thresholds:
-  - RAM warning: available `<15%` or `<600MB`; critical: `<8%` or `<300MB` (critical overrides RAM warning).
+  - RAM warning: available `<10%` or `<600MB`; critical: `<5%` or `<300MB` (critical overrides RAM warning).
   - Swap warning: free `<10%` (skipped when no swap).
   - CPU warning: `>=95%`.
 - Logs on first poll and on level/reason-code changes (not unchanged polls). Sends a `termux-notification` alert on new or changed warning/critical states (title `Termux resource warning` / `CRITICAL`, priority `high` / `max`, id `resource-watch`) with reasons, RAM, swap, and top processes—this alerts before a Termux crash. Notification failure is printed to stderr and watching continues; `--no-notify` disables alerts; `--once` disables log and notify.
-- `--exit-on-warning` returns `2` on warning, `3` on critical, `1` on read/config error, `130` on Ctrl+C, `0` on normal completion/`--once`/poll-count; without it the watcher keeps polling. Observed in a recent session: the watcher logged a warning at `9.0%` available RAM (top process `python3` ~4.7GB) and recovered to OK after the process finished.
+- `--exit-on-warning` returns `2` on warning, `3` on critical, `1` on read/config error, `130` on Ctrl+C, `0` on normal completion/`--once`/poll-count; without it the watcher keeps polling. `--exit-on-critical` keeps monitoring through warnings and exits only on critical (useful during heavy training spikes). Observed in a recent session: a 15% warning threshold fired repeatedly during a brief per-step training RAM spike (~4.5GB) that recovered; thresholds were lowered to 10% warning / 5% critical so warnings don't spam before actual crash risk.
 - Tests: `python3 -m unittest test_battery_watch.py test_resource_watch.py`.
 
 ### Servers

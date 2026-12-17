@@ -31,6 +31,9 @@
   about 15 lines, end it with a concise summary.
 - Always end replies with a brief, relevant follow-up question, even when the
   main request has been answered.
+- When the user shares a chat prompt/response, check the relevant expert's
+  training corpus for exact/substring matches and report whether it is
+  verbatim training data or a composed novel response.
 
 ## Project map
 
@@ -118,6 +121,9 @@ from candidate-data review; never generate from an unreviewed brief.
   `qwen` get auto-caps, and rerunning the same command resumes from the
   progress ledger (`dirty-data.progress.json`) unless `--fresh-progress` is
   used.
+- Always retry failed/incomplete briefs after the current batch (one Qwen
+  instance at a time, using the progress ledger; stop backoff/bounds if the
+  backend/Tailscale is unavailable, and retry again when it is back).
 - Start long generation/review runs in the background (dashboard or background
   shell) so they do not block the main conversation. Check exit status: `0`
   complete, `1` incomplete/failed/interrupted, `2` configuration error; do not
